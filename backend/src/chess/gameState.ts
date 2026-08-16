@@ -75,7 +75,9 @@ export function toState(record: GameRecord, game: Chess): GameState {
     fen: game.fen(),
     pgn: game.pgn(),
     turn: game.turn(),
-    status: deriveStatus(game),
+    // Un desenlace administrativo (FORFEIT/ABORTED) pisa el estado de la posición.
+    status: record.outcome?.kind ?? deriveStatus(game),
+    outcome: record.outcome,
     inCheck: game.isCheck(),
     isCheckmate: game.isCheckmate(),
     isDraw: game.isDraw(),

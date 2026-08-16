@@ -1,5 +1,12 @@
 import { buildApp } from './app.js'
 
+// Claves de proveedores/Portal desde backend/.env (ver .env.example).
+try {
+  process.loadEnvFile()
+} catch {
+  // sin .env: los errores por proveedor lo dirán con claridad
+}
+
 const port = Number(process.env.PORT ?? 3000)
 const host = process.env.HOST ?? '0.0.0.0'
 

@@ -14,6 +14,8 @@ const STATUS_LABEL: Record<GameState["status"], string> = {
   CHECKMATE: "Jaque mate",
   STALEMATE: "Ahogado — tablas",
   DRAW: "Tablas",
+  FORFEIT: "Derrota por jugada inválida",
+  ABORTED: "Partida detenida",
 };
 
 const LIVE_LABEL: Record<ChannelStatus, string> = {
@@ -168,7 +170,7 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
     );
   }
 
-  const gameOver = game.isCheckmate || game.isDraw || game.isStalemate;
+  const gameOver = game.isCheckmate || game.isDraw || game.isStalemate || game.status === 'FORFEIT' || game.status === 'ABORTED';
 
   return (
     <main className="container">
@@ -201,6 +203,15 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
         {!gameOver && " · "}
         <strong>{STATUS_LABEL[game.status]}</strong>
       </p>
+
+      {game.outcome && (
+        <p className="loading">
+          {game.outcome.kind === "FORFEIT" && game.outcome.loser
+            ? `${game.outcome.loser === "white" ? "Blancas" : "Negras"} pierden: `
+            : ""}
+          {game.outcome.reason}
+        </p>
+      )}
 
       {moveError && (
         <p className="error" role="alert">{moveError}</p>

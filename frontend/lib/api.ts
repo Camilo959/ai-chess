@@ -6,7 +6,22 @@
  */
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 
-export type GameStatus = "ACTIVE" | "CHECK" | "CHECKMATE" | "STALEMATE" | "DRAW";
+export type GameStatus =
+  | "ACTIVE"
+  | "CHECK"
+  | "CHECKMATE"
+  | "STALEMATE"
+  | "DRAW"
+  | "FORFEIT"
+  | "ABORTED";
+
+/** Desenlace administrativo fijado por el backend (loop IA). */
+export interface GameOutcome {
+  kind: "FORFEIT" | "ABORTED";
+  loser?: "white" | "black";
+  reason: string;
+  at: string;
+}
 
 /** Estado de la partida que devuelve el backend (subconjunto que usa la UI). */
 export interface GameState {
@@ -15,6 +30,7 @@ export interface GameState {
   pgn: string;
   turn: "w" | "b";
   status: GameStatus;
+  outcome?: GameOutcome;
   inCheck: boolean;
   isCheckmate: boolean;
   isDraw: boolean;

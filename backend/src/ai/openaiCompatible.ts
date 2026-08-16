@@ -94,15 +94,18 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
     const system = this.cfg.supportsFunctionCalling
       ? SYSTEM_PROMPT
       : `${SYSTEM_PROMPT} ${JSON_INSTRUCTION}`
-    const user = [
+    const userLines = [
       `FEN: ${input.fen}`,
       `PGN: ${input.pgn}`,
       `You play the ${input.color} pieces.`,
       `Legal moves (SAN, choose exactly one): ${input.legalMoves.join(', ')}`,
-    ].join('\n')
+    ]
+    if (input.feedback) {
+      userLines.push(`IMPORTANT — your previous attempt was rejected: ${input.feedback}. Answer again, strictly from the legal moves list.`)
+    }
     return [
       { role: 'system', content: system },
-      { role: 'user', content: user },
+      { role: 'user', content: userLines.join('\n') },
     ]
   }
 

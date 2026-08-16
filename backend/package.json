@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.3.0",
+    "@portalsdk/core": "^0.1.5",
     "chess.js": "^1.0.0",
     "fastify": "^5.0.0"
   },

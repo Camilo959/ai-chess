@@ -5,6 +5,11 @@ export interface ChessAIMoveInput {
   /** Jugadas legales en SAN — la respuesta DEBE ser exactamente una de estas. */
   legalMoves: string[]
   color: 'white' | 'black'
+  /**
+   * Motivo del rechazo del intento anterior (reintentos del orquestador):
+   * se incluye en el prompt para que el modelo corrija el rumbo.
+   */
+  feedback?: string
 }
 
 export interface ChessAIMoveResult {

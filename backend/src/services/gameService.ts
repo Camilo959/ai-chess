@@ -6,7 +6,7 @@ import {
   replayGame,
   toState,
 } from '../chess/gameState.js'
-import type { GameRecord, GameState, GameStatus } from '../types.js'
+import type { GameOutcome, GameRecord, GameState, GameStatus } from '../types.js'
 import type { GameStore } from './gameStore.js'
 
 /** La partida ya terminó; no se pueden aplicar más jugadas. */
@@ -43,6 +43,10 @@ export function applyMoveToGame(store: GameStore, id: string, move: string): Gam
   const view = getGameView(store, id)
   if (!view) return undefined
 
+  if (view.record.outcome) {
+    throw new GameOverError(view.record.outcome.kind)
+  }
+
   if (view.game.isGameOver()) {
     throw new GameOverError(deriveStatus(view.game))
   }
@@ -51,4 +55,17 @@ export function applyMoveToGame(store: GameStore, id: string, move: string): Gam
   view.record.moves.push(san)
   store.save(view.record)
   return toState(view.record, view.game)
+}
+
+/** Fija un desenlace administrativo (FORFEIT/ABORTED) y devuelve el snapshot final. */
+export function setGameOutcome(
+  store: GameStore,
+  id: string,
+  outcome: GameOutcome,
+): GameState | undefined {
+  const record = store.get(id)
+  if (!record) return undefined
+  record.outcome = outcome
+  store.save(record)
+  return toState(record, replayGame(record.moves))
 }

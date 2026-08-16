@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify'
 import { Chess } from 'chess.js'
 import { IllegalMoveError, deriveStatus, toState } from '../chess/gameState.js'
 import { AIProviderError, type ChessAIProvider } from '../ai/provider.js'
+import type { Orchestrator } from '../ai/orchestrator.js'
 import {
   GameOverError,
   applyMoveToGame,
@@ -27,6 +28,16 @@ const aiMoveBodySchema = {
   additionalProperties: false,
 } as const
 
+const startLoopBodySchema = {
+  type: 'object',
+  required: ['whiteProviderId', 'blackProviderId'],
+  properties: {
+    whiteProviderId: { type: 'string', minLength: 1, maxLength: 64 },
+    blackProviderId: { type: 'string', minLength: 1, maxLength: 64 },
+  },
+  additionalProperties: false,
+} as const
+
 /** Errores de IA → HTTP. El prefijo AI_ distingue de los errores del jugador. */
 const AI_HTTP_STATUS: Record<AIProviderError['code'], number> = {
   REQUEST_FAILED: 502,
@@ -45,11 +56,12 @@ function gameNotFound(reply: FastifyReply, id: string) {
 
 /**
  * Rutas de partidas. Se construyen con una factoría que cierra sobre el
- * GameStore y el registro de proveedores de IA inyectados.
+ * GameStore, el registro de IA y el orquestador inyectados.
  */
 export function buildGameRoutes(
   store: GameStore,
   aiRegistry: Map<string, ChessAIProvider>,
+  orchestrator: Orchestrator,
 ): FastifyPluginAsync {
   return async (app) => {
     app.post('/games', async (_request, reply) => {
@@ -62,9 +74,20 @@ export function buildGameRoutes(
       '/games/:id/move',
       { schema: { body: moveBodySchema } },
       async (request, reply) => {
+        const { id } = request.params
+        if (!store.get(id)) return gameNotFound(reply, id)
+
+        // Con un loop IA en curso, la partida la llevan las IAs.
+        if (orchestrator.isRunning(id)) {
+          return reply.code(409).send({
+            error: 'AI_LOOP_IN_PROGRESS',
+            message: `An AI loop is running for game "${id}". Stop it with POST /games/${id}/stop-ai-loop to play manually.`,
+          })
+        }
+
         try {
-          const state = applyMoveToGame(store, request.params.id, request.body.move)
-          if (!state) return gameNotFound(reply, request.params.id)
+          const state = applyMoveToGame(store, id, request.body.move)
+          if (!state) return gameNotFound(reply, id)
           return reply.send(state)
         } catch (error) {
           if (error instanceof IllegalMoveError) {
@@ -97,6 +120,14 @@ export function buildGameRoutes(
 
         const view = getGameView(store, request.params.id)
         if (!view) return gameNotFound(reply, request.params.id)
+
+        if (orchestrator.isRunning(request.params.id)) {
+          return reply.code(409).send({
+            error: 'AI_LOOP_IN_PROGRESS',
+            message: `An AI loop is running for game "${request.params.id}"; individual ai-moves are disabled until it stops.`,
+          })
+        }
+
         if (view.game.isGameOver()) {
           return reply.code(400).send({
             error: 'GAME_ALREADY_OVER',
@@ -143,10 +174,36 @@ export function buildGameRoutes(
       },
     )
 
+    /** Arranca el loop IA-vs-IA asíncrono (202: el estado avanza por canal/polling). */
+    app.post<{ Params: { id: string }; Body: { whiteProviderId: string; blackProviderId: string } }>(
+      '/games/:id/start-ai-loop',
+      { schema: { body: startLoopBodySchema } },
+      async (request, reply) => {
+        const result = orchestrator.start(request.params.id, request.body)
+        if (!result.ok) {
+          return reply.code(result.status).send({ error: result.code, message: result.message })
+        }
+        return reply.code(202).send({
+          started: true,
+          gameId: request.params.id,
+          whiteProviderId: request.body.whiteProviderId,
+          blackProviderId: request.body.blackProviderId,
+        })
+      },
+    )
+
+    /** Corte manual de emergencia de un loop en curso. */
+    app.post<{ Params: { id: string } }>('/games/:id/stop-ai-loop', async (request, reply) => {
+      const { id } = request.params
+      if (!store.get(id)) return gameNotFound(reply, id)
+      const stopped = orchestrator.stop(id)
+      return reply.send({ stopped })
+    })
+
     app.get<{ Params: { id: string } }>('/games/:id', async (request, reply) => {
       const view = getGameView(store, request.params.id)
       if (!view) return gameNotFound(reply, request.params.id)
-      return reply.send(toState(view.record, view.game))
+      return reply.send({ ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(request.params.id) })
     })
   }
 }
