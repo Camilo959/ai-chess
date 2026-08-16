@@ -23,6 +23,12 @@ export interface GameState {
   moveHistory: string[];
 }
 
+/**
+ * Estado que necesita la vista. El REST devuelve también `legalMoves`;
+ * el canal de tiempo real no lo difunde (limite de 2KB y sin uso en UI).
+ */
+export type GameSnapshot = Omit<GameState, "legalMoves">;
+
 /** Error de la API: usa el `message` del backend cuando viene en la respuesta. */
 export class ApiError extends Error {
   readonly status: number;

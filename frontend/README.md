@@ -1,64 +1,87 @@
-# AI Chess — Frontend (Etapa 1.5)
+# AI Chess — Frontend (Etapas 1.5 + 2)
 
-Tablero mínimo para jugar manualmente contra el backend árbitro (`../backend`).
-Sin IA, sin websockets: el tablero se actualiza con la respuesta REST de cada
-jugada.
+Tablero para jugar contra el backend árbitro (`../backend`) con difusión en
+tiempo real vía [Portal](https://useportal.co/) y vista de espectador
+compartible. El árbitro sigue siendo el REST: Portal es solo el canal de
+difusión del resultado ya validado.
 
 ## Requisitos
 
 - El backend corriendo: `cd ../backend && npm install && npm run dev`
   (escucha en `http://localhost:3000`)
 - Node.js ≥ 20
+- Una app en [useportal.co](https://useportal.co/) con su clave publicable
+  (opcional: sin ella la app funciona vía REST con aviso de "tiempo real
+  deshabilitado")
 
 ## Desarrollo
 
 ```bash
 cd frontend
 npm install
-npm run dev      # http://localhost:3001
+cp .env.example .env.local   # y rellena tu clave de Portal
+npm run dev                  # http://localhost:3001
 ```
 
 Usa el puerto **3001** porque el 3000 lo ocupa el backend.
 
 ## Variables de entorno
 
-| Variable             | Default                  | Para qué                                      |
-| -------------------- | ------------------------ | --------------------------------------------- |
-| `NEXT_PUBLIC_API_URL`| `http://localhost:3000`  | URL del backend; configúrala al desplegar     |
+| Variable                   | Default                  | Para qué                                        |
+| -------------------------- | ------------------------ | ----------------------------------------------- |
+| `NEXT_PUBLIC_API_URL`      | `http://localhost:3000`  | URL del backend; configúrala al desplegar       |
+| `NEXT_PUBLIC_PORTAL_API_KEY` | —                      | Clave PUBLICABLE de Portal (`pk_...`)           |
 
-Ejemplo en `.env.local` (o en tu plataforma de despliegue):
+Ojo: las variables `NEXT_PUBLIC_` se incrustan en el bundle en tiempo de
+*build* — al desplegar hay que rebuild con ellas presentes. Si el frontend se
+sirve desde otro origen, el backend también necesita `CORS_ORIGIN` (ver
+`../backend/README.md`).
 
-```
-NEXT_PUBLIC_API_URL=https://api.tu-dominio.com
-```
+## Rutas
 
-Ojo: `NEXT_PUBLIC_` se incrusta en el bundle en tiempo de *build*, no de
-runtime — al desplegar hay que rebuild con la variable presente.
+- **`/`** — crea una partida (`POST /games`) y redirige a `/game/[id]`.
+- **`/game/[id]`** — vista de juego: drag&drop → jugada en UCI al árbitro →
+  el snapshot de la respuesta se publica al canal `game:{id}`. Jugada ilegal:
+  la pieza vuelve a su casilla y se muestra el mensaje del backend. Enlace
+  para compartir la vista de espectador.
+- **`/game/[id]/watch`** — espectador: mismo tablero, mismo canal, sin
+  drag&drop. El estado inicial llega por `GET /games/:id` (entra a mitad de
+  partida y pinta el estado actual); las jugadas siguientes llegan por el
+  canal.
 
-Si el frontend se sirve desde otro origen, el backend también necesita su
-variable `CORS_ORIGIN` con ese origen (ver `../backend/README.md`).
+## Cómo funciona el tiempo real
 
-## Cómo funciona
+Portal solo permite publicar desde clientes (no hay API de servidor — verificado
+en su documentación). El flujo:
 
-- **`/`** crea una partida (`POST /games`) y redirige a **`/game/[id]`**: el
-  id vive en la URL, así el refresh y los links directos funcionan. Esta ruta
-  se reutilizará tal cual para el modo espectador cuando integremos Portal.
-- Arrastra las piezas: la jugada viaja en UCI a `POST /games/:id/move` y el
-  tablero se redibuja con el FEN de la respuesta.
-- **Jugada ilegal**: el FEN no cambia y la pieza vuelve a su casilla; el
-  mensaje de error del backend se muestra en rojo bajo el tablero.
-- Bajo el tablero: turno, estado (jaque / mate / tablas) y el PGN.
-- Promociones: corona automática a dama.
+1. El navegador que mueve envía `POST /games/:id/move` (el árbitro valida).
+2. Si responde 200, ese mismo navegador publica al canal `game:{id}` el
+   snapshot COMPLETO que devolvió el backend — sin reconstruir nada. Se omite
+   `legalMoves` (campo más pesado, sin uso en receptores, límite de 2KB por
+   mensaje en Portal).
+3. Los demás navegadores reciben el evento con `useChannel` y aplican un
+   chequeo de sanidad: versión = `moveHistory.length`; se pinta solo si es
+   exactamente `known + 1`; si la versión es menor (eco/backfill) se ignora;
+   si hay un salto sospechoso (> +1) se ignora el evento y se re-verifica con
+   `GET /games/:id` — el árbitro nunca deja de ser la fuente de verdad.
+
+Los badges muestran el estado del canal (en vivo / reconectando… / degradado).
+La reconexión se cura sola: backfill del canal + chequeo de versión.
 
 ## Estructura
 
 ```
 frontend/
 ├── app/
-│   ├── layout.tsx          # html + metadata
-│   ├── page.tsx            # crea partida y redirige a /game/[id]
-│   ├── game/[id]/page.tsx  # tablero + estado + PGN
-│   └── globals.css         # estilos mínimos
+│   ├── layout.tsx              # html + metadata
+│   ├── page.tsx                # crea partida y redirige a /game/[id]
+│   ├── game/[id]/page.tsx      # jugar (drag&drop + publish)
+│   ├── game/[id]/watch/page.tsx# espectador (solo lectura)
+│   └── globals.css             # estilos mínimos
+├── components/
+│   └── GameView.tsx            # motor compartido: GET inicial, canal,
+│                               #   chequeo de versión, drag/publish opcional
 └── lib/
-    └── api.ts              # cliente HTTP tipado (NEXT_PUBLIC_API_URL)
+    ├── api.ts                  # cliente REST tipado (NEXT_PUBLIC_API_URL)
+    └── portal.ts               # cliente Portal anónimo + canal game:{id}
 ```
