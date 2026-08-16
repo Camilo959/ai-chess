@@ -22,6 +22,73 @@ body {
   padding: 24px 16px 48px;
 }
 
+.container.wide {
+  max-width: 860px;
+}
+
+.nav {
+  display: flex;
+  gap: 20px;
+  justify-content: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e7e5e4;
+  background: #fff;
+}
+
+.nav a {
+  color: #57534e;
+  text-decoration: none;
+  font-size: 0.95rem;
+}
+
+.nav a:hover {
+  color: #1c1917;
+}
+
+.filters {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+
+.filters select {
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid #d6d3d1;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid #e7e5e4;
+}
+
+.table th {
+  color: #57534e;
+  font-weight: 600;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pager {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  margin-top: 20px;
+}
+
 h1 {
   font-size: 1.6rem;
   margin-bottom: 16px;

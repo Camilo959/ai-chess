@@ -45,6 +45,48 @@ export interface GameState {
  */
 export type GameSnapshot = Omit<GameState, "legalMoves">;
 
+/** Fila del historial (GET /games). */
+export interface GameSummary {
+  id: string;
+  createdAt: string;
+  finishedAt?: string;
+  status: GameStatus;
+  winner?: "white" | "black" | "draw";
+  moveCount: number;
+  whiteProviderId?: string;
+  blackProviderId?: string;
+  outcome?: GameOutcome;
+}
+
+export interface ProviderStats {
+  providerId: string;
+  games: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  forfeits: number;
+  avgMoves: number;
+}
+
+export interface HeadToHeadStats {
+  white: string;
+  black: string;
+  whiteWins: number;
+  blackWins: number;
+  draws: number;
+}
+
+export interface GameStats {
+  byProvider: ProviderStats[];
+  headToHead: HeadToHeadStats[];
+  totals: { games: number; finished: number; aborted: number };
+}
+
+export interface AIProviderInfo {
+  id: string;
+  displayName: string;
+}
+
 /** Error de la API: usa el `message` del backend cuando viene en la respuesta. */
 export class ApiError extends Error {
   readonly status: number;
@@ -58,7 +100,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, init?: RequestInit): Promise<GameState> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, init);
@@ -73,21 +115,41 @@ async function request(path: string, init?: RequestInit): Promise<GameState> {
   if (!res.ok) {
     throw new ApiError(body?.message ?? `Error HTTP ${res.status}`, res.status, body?.error);
   }
-  return body as GameState;
+  return body as T;
 }
 
 export function createGame(): Promise<GameState> {
-  return request("/games", { method: "POST" });
+  return request<GameState>("/games", { method: "POST" });
 }
 
 export function getGame(id: string): Promise<GameState> {
-  return request(`/games/${encodeURIComponent(id)}`);
+  return request<GameState>(`/games/${encodeURIComponent(id)}`);
 }
 
 export function sendMove(id: string, move: string): Promise<GameState> {
-  return request(`/games/${encodeURIComponent(id)}/move`, {
+  return request<GameState>(`/games/${encodeURIComponent(id)}/move`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ move }),
   });
+}
+
+export function listGames(
+  params: { limit?: number; offset?: number; providerId?: string; status?: GameStatus } = {},
+): Promise<{ games: GameSummary[]; total: number }> {
+  const qs = new URLSearchParams();
+  if (params.limit) qs.set("limit", String(params.limit));
+  if (params.offset) qs.set("offset", String(params.offset));
+  if (params.providerId) qs.set("providerId", params.providerId);
+  if (params.status) qs.set("status", params.status);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<{ games: GameSummary[]; total: number }>(`/games${suffix}`);
+}
+
+export function getStats(): Promise<GameStats> {
+  return request<GameStats>("/stats");
+}
+
+export function getAIProviders(): Promise<{ providers: AIProviderInfo[] }> {
+  return request<{ providers: AIProviderInfo[] }>("/ai-providers");
 }

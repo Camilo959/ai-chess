@@ -7,16 +7,7 @@ import { PortalProvider, useChannel } from "@portalsdk/react";
 import type { ChannelStatus } from "@portalsdk/core";
 import { getGame, sendMove, type GameState, type GameSnapshot } from "@/lib/api";
 import { gameChannelId, portalClient, type GameChannelContent } from "@/lib/portal";
-
-const STATUS_LABEL: Record<GameState["status"], string> = {
-  ACTIVE: "En juego",
-  CHECK: "¡Jaque!",
-  CHECKMATE: "Jaque mate",
-  STALEMATE: "Ahogado — tablas",
-  DRAW: "Tablas",
-  FORFEIT: "Derrota por jugada inválida",
-  ABORTED: "Partida detenida",
-};
+import { STATUS_LABEL } from "@/lib/labels";
 
 const LIVE_LABEL: Record<ChannelStatus, string> = {
   idle: "tiempo real inactivo",
