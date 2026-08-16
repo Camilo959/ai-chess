@@ -5,7 +5,14 @@ import type { ChessAIProvider } from './ai/provider.js'
 import { createOrchestrator, type Orchestrator } from './ai/orchestrator.js'
 import { buildGameRoutes } from './routes/games.routes.js'
 import { InMemoryGameStore, type GameStore } from './services/gameStore.js'
+import { PostgresGameStore } from './services/postgresGameStore.js'
 import { createDefaultPublisher } from './realtime/portalPublisher.js'
+
+/** Postgres (Supabase) con DATABASE_URL; memoria si falta — mismo patrón que Portal. */
+function createStore(): GameStore {
+  const url = process.env.DATABASE_URL?.trim()
+  return url ? new PostgresGameStore(url) : new InMemoryGameStore()
+}
 
 export interface BuildAppOptions {
   /** Almacén de partidas. Por defecto, en memoria. */
@@ -23,7 +30,7 @@ export interface BuildAppOptions {
 /** Construye la aplicación Fastify sin abrir puerto (testeable con app.inject). */
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: options.logger ?? false })
-  const store = options.store ?? new InMemoryGameStore()
+  const store = options.store ?? createStore()
   const aiRegistry = options.aiRegistry ?? buildAIRegistry()
   const orchestrator =
     options.orchestrator ??

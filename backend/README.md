@@ -129,6 +129,32 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
   `AI_LOOP_MAX_ATTEMPTS` (3), `PORTAL_API_KEY` (publicable; sin ella el
   loop corre igual, solo sin difusión).
 
+## Persistencia: Postgres/Supabase (Etapa 5)
+
+Con `DATABASE_URL` en `.env` (connection string de Supabase) las partidas se
+guardan en la tabla `games`; sin la variable, en memoria (se pierden al
+reiniciar). La BD solo la toca el backend — nunca se expone al frontend.
+
+```bash
+# 1. Crea un proyecto en supabase.com y copia la connection string a .env:
+#    DATABASE_URL=postgresql://postgres.REF:PASSWORD@...pooler.supabase.com:6543/postgres
+# 2. Aplica el esquema (tabla games + índices):
+npx tsx scripts/migrate-db.ts
+# 3. Round-trip de integración contra la BD real (crea, guarda, lista, stats y limpia):
+npx tsx scripts/test-db.ts
+```
+
+Se persisten: historial SAN, **razonamiento de cada jugada de IA** (para el
+futuro replay), providers por bando, estado final, winner y desenlaces.
+
+### Endpoints de historial y estadísticas
+
+- `GET /games?limit=20&offset=0&providerId=gemini&status=CHECKMATE` →
+  `{ games: GameSummary[], total }` paginado con filtros.
+- `GET /stats` → agregados por provider (victorias, derrotas, tablas,
+  forfeits, jugadas medias), head-to-head y totales.
+- `GET /ai-providers` → providers configurados (para selectores de la UI).
+
 ## Proveedores de IA (Etapa 3)
 
 Cualquier servicio que hable el protocolo **OpenAI-compatible chat

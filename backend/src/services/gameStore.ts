@@ -1,33 +1,41 @@
 import { randomUUID } from 'node:crypto'
-import type { GameRecord } from '../types.js'
+import type {
+  GameOutcome,
+  GameRecord,
+  GameStats,
+  GameStatus,
+  GameSummary,
+  ListGamesOptions,
+  ListGamesResult,
+} from '../types.js'
 
 /**
- * Abstracción de persistencia de partidas.
+ * Abstracción de persistencia de partidas (contrato ASÍNCRONO desde la
+ * Etapa 5: un store real como Postgres no puede ser síncrono).
  *
- * Contrato:
  * - create(): registra y devuelve una partida nueva con id UUID v4.
- * - get(id): devuelve el registro actual, o undefined si no existe.
+ * - get(id): registro actual, o undefined si no existe.
  * - save(record): persiste un registro obtenido con create()/get() tras
  *   modificarlo (p. ej. al añadir una jugada a `moves`).
+ * - list(options): historial paginado con filtros.
+ * - stats(): agregados para la página de estadísticas.
  *
- * La Etapa 1 usa InMemoryGameStore. Cuando llegue la persistencia real
- * (Redis, SQLite, ...) basta con otra implementación de esta interfaz:
- * las rutas no cambian.
+ * Implementaciones: InMemoryGameStore (tests/dev sin DATABASE_URL) y
+ * PostgresGameStore (Supabase). Las rutas no conocen la implementación.
  */
 export interface GameStore {
-  create(): GameRecord
-  get(id: string): GameRecord | undefined
-  save(record: GameRecord): void
+  create(): Promise<GameRecord>
+  get(id: string): Promise<GameRecord | undefined>
+  save(record: GameRecord): Promise<void>
+  list(options?: ListGamesOptions): Promise<ListGamesResult>
+  stats(): Promise<GameStats>
 }
 
-/**
- * Implementación en memoria: las partidas se pierden al reiniciar el proceso.
- * Aceptable para la Etapa 1; el resto del código solo conoce la interfaz.
- */
+/** Implementación en memoria: las partidas se pierden al reiniciar el proceso. */
 export class InMemoryGameStore implements GameStore {
   private readonly games = new Map<string, GameRecord>()
 
-  create(): GameRecord {
+  async create(): Promise<GameRecord> {
     const record: GameRecord = {
       // UUID v4 nativo de Node (crypto.randomUUID), sin dependencias extra.
       id: randomUUID(),
@@ -38,11 +46,121 @@ export class InMemoryGameStore implements GameStore {
     return record
   }
 
-  get(id: string): GameRecord | undefined {
+  async get(id: string): Promise<GameRecord | undefined> {
     return this.games.get(id)
   }
 
-  save(record: GameRecord): void {
+  async save(record: GameRecord): Promise<void> {
     this.games.set(record.id, record)
   }
+
+  async list(options: ListGamesOptions = {}): Promise<ListGamesResult> {
+    const limit = clampLimit(options.limit)
+    const offset = Math.max(0, options.offset ?? 0)
+
+    const all = [...this.games.values()]
+      .filter((g) => (options.providerId ? g.whiteProviderId === options.providerId || g.blackProviderId === options.providerId : true))
+      .filter((g) => (options.status ? recordStatus(g) === options.status : true))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+
+    return {
+      games: all.slice(offset, offset + limit).map(toSummary),
+      total: all.length,
+    }
+  }
+
+  async stats(): Promise<GameStats> {
+    const all = [...this.games.values()]
+    const finished = all.filter((g) => g.winner !== undefined)
+
+    const providers = new Set<string>()
+    for (const g of all) {
+      if (g.whiteProviderId) providers.add(g.whiteProviderId)
+      if (g.blackProviderId) providers.add(g.blackProviderId)
+    }
+
+    const byProvider = [...providers]
+      .map((providerId) => providerAggregates(all, providerId))
+      .sort((a, b) => b.games - a.games)
+
+    const pairKeys = new Set<string>()
+    const headToHead: GameStats['headToHead'] = []
+    for (const g of finished) {
+      if (!g.whiteProviderId || !g.blackProviderId) continue
+      const key = `${g.whiteProviderId}|${g.blackProviderId}`
+      if (!pairKeys.has(key)) {
+        pairKeys.add(key)
+        headToHead.push({ white: g.whiteProviderId, black: g.blackProviderId, whiteWins: 0, blackWins: 0, draws: 0 })
+      }
+      const row = headToHead.find((h) => h.white === g.whiteProviderId && h.black === g.blackProviderId)!
+      if (g.winner === 'white') row.whiteWins++
+      else if (g.winner === 'black') row.blackWins++
+      else if (g.winner === 'draw') row.draws++
+    }
+
+    return {
+      byProvider,
+      headToHead,
+      totals: {
+        games: all.length,
+        finished: finished.length,
+        aborted: all.filter((g) => g.outcome?.kind === 'ABORTED').length,
+      },
+    }
+  }
+}
+
+// --- helpers compartibles ---------------------------------------------------
+
+export function toSummary(g: GameRecord): GameSummary {
+  return {
+    id: g.id,
+    createdAt: g.createdAt,
+    finishedAt: g.finishedAt,
+    status: recordStatus(g),
+    winner: g.winner,
+    moveCount: g.moves.length,
+    whiteProviderId: g.whiteProviderId,
+    blackProviderId: g.blackProviderId,
+    outcome: g.outcome,
+  }
+}
+
+function recordStatus(g: GameRecord): GameStatus {
+  return g.outcome?.kind ?? g.lastStatus ?? 'ACTIVE'
+}
+
+/** winner/losses/draws/forfeits/avgMoves de un provider sobre los records. */
+function providerAggregates(games: GameRecord[], providerId: string) {
+  const mine = games.filter((g) => g.whiteProviderId === providerId || g.blackProviderId === providerId)
+  const finished = mine.filter((g) => g.winner !== undefined)
+
+  const side = (g: GameRecord) => (g.whiteProviderId === providerId ? 'white' : 'black')
+  let wins = 0
+  let losses = 0
+  let draws = 0
+  let forfeits = 0
+  for (const g of finished) {
+    if (g.winner === 'draw') draws++
+    else if (g.winner === side(g)) wins++
+    else {
+      losses++
+      if (g.outcome?.kind === 'FORFEIT' && g.outcome.loser === side(g)) forfeits++
+    }
+  }
+
+  return {
+    providerId,
+    games: mine.length,
+    wins,
+    losses,
+    draws,
+    forfeits,
+    avgMoves: finished.length ? Math.round((finished.reduce((acc, g) => acc + g.moves.length, 0) / finished.length) * 10) / 10 : 0,
+  }
+}
+
+export function clampLimit(limit: number | undefined): number {
+  if (limit === undefined) return 20
+  return Math.min(100, Math.max(1, Math.floor(limit)))
 }

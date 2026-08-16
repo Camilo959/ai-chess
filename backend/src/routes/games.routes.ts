@@ -9,6 +9,7 @@ import {
   getGameView,
 } from '../services/gameService.js'
 import type { GameStore } from '../services/gameStore.js'
+import type { GameStatus } from '../types.js'
 
 const moveBodySchema = {
   type: 'object',
@@ -38,6 +39,19 @@ const startLoopBodySchema = {
   additionalProperties: false,
 } as const
 
+const listQuerySchema = {
+  type: 'object',
+  properties: {
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+    offset: { type: 'integer', minimum: 0 },
+    providerId: { type: 'string', minLength: 1, maxLength: 64 },
+    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED'] },
+  },
+  additionalProperties: false,
+} as const
+
+const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED']
+
 /** Errores de IA → HTTP. El prefijo AI_ distingue de los errores del jugador. */
 const AI_HTTP_STATUS: Record<AIProviderError['code'], number> = {
   REQUEST_FAILED: 502,
@@ -65,7 +79,7 @@ export function buildGameRoutes(
 ): FastifyPluginAsync {
   return async (app) => {
     app.post('/games', async (_request, reply) => {
-      const record = store.create()
+      const record = await store.create()
       const game = new Chess()
       return reply.code(201).send(toState(record, game))
     })
@@ -75,7 +89,7 @@ export function buildGameRoutes(
       { schema: { body: moveBodySchema } },
       async (request, reply) => {
         const { id } = request.params
-        if (!store.get(id)) return gameNotFound(reply, id)
+        if (!(await store.get(id))) return gameNotFound(reply, id)
 
         // Con un loop IA en curso, la partida la llevan las IAs.
         if (orchestrator.isRunning(id)) {
@@ -86,7 +100,7 @@ export function buildGameRoutes(
         }
 
         try {
-          const state = applyMoveToGame(store, id, request.body.move)
+          const state = await applyMoveToGame(store, id, request.body.move)
           if (!state) return gameNotFound(reply, id)
           return reply.send(state)
         } catch (error) {
@@ -118,7 +132,7 @@ export function buildGameRoutes(
           })
         }
 
-        const view = getGameView(store, request.params.id)
+        const view = await getGameView(store, request.params.id)
         if (!view) return gameNotFound(reply, request.params.id)
 
         if (orchestrator.isRunning(request.params.id)) {
@@ -156,7 +170,7 @@ export function buildGameRoutes(
         // El adaptador ya validó contra legalMoves; esto es defensa en
         // profundidad: el mismo árbitro vuelve a juzgar al aplicar.
         try {
-          const state = applyMoveToGame(store, request.params.id, result.move)
+          const state = await applyMoveToGame(store, request.params.id, result.move)
           if (!state) return gameNotFound(reply, request.params.id)
           return reply.send(state)
         } catch (error) {
@@ -179,7 +193,7 @@ export function buildGameRoutes(
       '/games/:id/start-ai-loop',
       { schema: { body: startLoopBodySchema } },
       async (request, reply) => {
-        const result = orchestrator.start(request.params.id, request.body)
+        const result = await orchestrator.start(request.params.id, request.body)
         if (!result.ok) {
           return reply.code(result.status).send({ error: result.code, message: result.message })
         }
@@ -195,15 +209,39 @@ export function buildGameRoutes(
     /** Corte manual de emergencia de un loop en curso. */
     app.post<{ Params: { id: string } }>('/games/:id/stop-ai-loop', async (request, reply) => {
       const { id } = request.params
-      if (!store.get(id)) return gameNotFound(reply, id)
+      if (!(await store.get(id))) return gameNotFound(reply, id)
       const stopped = orchestrator.stop(id)
       return reply.send({ stopped })
     })
 
     app.get<{ Params: { id: string } }>('/games/:id', async (request, reply) => {
-      const view = getGameView(store, request.params.id)
+      const view = await getGameView(store, request.params.id)
       if (!view) return gameNotFound(reply, request.params.id)
       return reply.send({ ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(request.params.id) })
+    })
+
+    /** Historial paginado con filtros (Etapa 5). */
+    app.get<{ Querystring: { limit?: number; offset?: number; providerId?: string; status?: string } }>(
+      '/games',
+      { schema: { querystring: listQuerySchema } },
+      async (request, reply) => {
+        const q = request.query
+        const status = q.status && STATUSES.includes(q.status as GameStatus) ? (q.status as GameStatus) : undefined
+        const result = await store.list({ limit: q.limit, offset: q.offset, providerId: q.providerId, status })
+        return reply.send(result)
+      },
+    )
+
+    /** Estadísticas agregadas (Etapa 5). */
+    app.get('/stats', async () => {
+      return store.stats()
+    })
+
+    /** Providers de IA configurados (para selectores de la UI). */
+    app.get('/ai-providers', async () => {
+      return {
+        providers: [...aiRegistry.values()].map((p) => ({ id: p.id, displayName: p.displayName ?? p.id })),
+      }
     })
   }
 }

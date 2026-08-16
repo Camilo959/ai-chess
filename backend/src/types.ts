@@ -50,6 +50,15 @@ export interface GameState {
  * implementación del store (memoria, Redis, SQL...) pueda persistirla tal cual
  * y la partida se pueda reconstruir replaneando las jugadas.
  */
+/** Razonamiento de una jugada hecha por IA (para replay/análisis futuros). */
+export interface MoveReasoning {
+  san: string
+  by: 'white' | 'black'
+  providerId: string
+  reasoning?: string
+  at: string
+}
+
 export interface GameRecord {
   /** UUID v4 — pensado para compartir la partida por link público. */
   id: string
@@ -59,6 +68,72 @@ export interface GameRecord {
   moves: string[]
   /** Desenlace administrativo (FORFEIT/ABORTED); undefined mientras se juega. */
   outcome?: GameOutcome
+  /** Providers de IA si la partida la juegan IAs (fijado por start-ai-loop). */
+  whiteProviderId?: string
+  blackProviderId?: string
+  /** Último estado conocido; lo fija gameService al persistir. */
+  lastStatus?: GameStatus
+  /** Ganador cuando la partida terminó con resultado. */
+  winner?: 'white' | 'black' | 'draw'
+  finishedAt?: string
+  /** Razonamientos de jugadas IA, en orden. */
+  moveReasonings?: MoveReasoning[]
+}
+
+/** Fila del historial: lo suficiente para listar sin reconstruir la partida. */
+export interface GameSummary {
+  id: string
+  createdAt: string
+  finishedAt?: string
+  status: GameStatus
+  winner?: 'white' | 'black' | 'draw'
+  moveCount: number
+  whiteProviderId?: string
+  blackProviderId?: string
+  outcome?: GameOutcome
+}
+
+export interface ListGamesOptions {
+  /** Default 20, máximo 100. */
+  limit?: number
+  offset?: number
+  providerId?: string
+  status?: GameStatus
+}
+
+export interface ListGamesResult {
+  games: GameSummary[]
+  total: number
+}
+
+/** Estadísticas agregadas de un provider (perspectiva propia). */
+export interface ProviderStats {
+  providerId: string
+  games: number
+  wins: number
+  losses: number
+  draws: number
+  /** Derrotas por jugadas inválidas (subset de losses). */
+  forfeits: number
+  avgMoves: number
+}
+
+export interface HeadToHeadStats {
+  white: string
+  black: string
+  whiteWins: number
+  blackWins: number
+  draws: number
+}
+
+export interface GameStats {
+  byProvider: ProviderStats[]
+  headToHead: HeadToHeadStats[]
+  totals: {
+    games: number
+    finished: number
+    aborted: number
+  }
 }
 
 /** Cuerpo de POST /games/:id/move. */

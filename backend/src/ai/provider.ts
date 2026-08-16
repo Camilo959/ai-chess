@@ -25,6 +25,8 @@ export interface ChessAIMoveResult {
  */
 export interface ChessAIProvider {
   id: string
+  /** Nombre legible para la UI (viene de la configuración). */
+  displayName?: string
   getMove(input: ChessAIMoveInput): Promise<ChessAIMoveResult>
 }
 

@@ -1,0 +1,228 @@
+import postgres, { type Sql } from 'postgres'
+import { randomUUID } from 'node:crypto'
+import type { GameStore } from './gameStore.js'
+import { clampLimit } from './gameStore.js'
+import type {
+  GameOutcome,
+  GameRecord,
+  GameStats,
+  GameStatus,
+  GameSummary,
+  ListGamesOptions,
+  ListGamesResult,
+  MoveReasoning,
+} from '../types.js'
+
+/**
+ * GameStore sobre Postgres (Supabase en este proyecto). Conexión directa con
+ * la connection string en DATABASE_URL — la BD nunca se expone al frontend;
+ * el árbitro y las rutas no conocen esta implementación.
+ */
+export class PostgresGameStore implements GameStore {
+  readonly sql: Sql
+
+  constructor(connectionString: string) {
+    // max pequeño: proyecto personal, pooler de Supabase.
+    this.sql = postgres(connectionString, { max: 5, idle_timeout: 20 })
+  }
+
+  /** Serializa a jsonb aceptando tipos de interfaz (sin firma de índice). */
+  private json(value: unknown) {
+    return this.sql.json(value as never)
+  }
+
+  async create(): Promise<GameRecord> {
+    const record: GameRecord = {
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+      moves: [],
+    }
+    await this.sql`
+      insert into games (id, created_at, moves, move_reasonings, status)
+      values (${record.id}, ${record.createdAt}, ${this.json([])}, ${this.json([])}, 'ACTIVE')
+    `
+    return record
+  }
+
+  async get(id: string): Promise<GameRecord | undefined> {
+    const rows = (await this.sql`select * from games where id = ${id}`) as unknown as GameRow[]
+    return rows[0] ? rowToRecord(rows[0]) : undefined
+  }
+
+  async save(record: GameRecord): Promise<void> {
+    await this.sql`
+      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome)
+      values (
+        ${record.id},
+        ${record.createdAt},
+        ${record.finishedAt ?? null},
+        ${this.json(record.moves)},
+        ${this.json(record.moveReasonings ?? [])},
+        ${record.outcome?.kind ?? record.lastStatus ?? 'ACTIVE'},
+        ${record.winner ?? null},
+        ${record.whiteProviderId ?? null},
+        ${record.blackProviderId ?? null},
+        ${record.outcome ? this.json(record.outcome) : null}
+      )
+      on conflict (id) do update set
+        finished_at = excluded.finished_at,
+        moves = excluded.moves,
+        move_reasonings = excluded.move_reasonings,
+        status = excluded.status,
+        winner = excluded.winner,
+        white_provider_id = excluded.white_provider_id,
+        black_provider_id = excluded.black_provider_id,
+        outcome = excluded.outcome
+    `
+  }
+
+  async list(options: ListGamesOptions = {}): Promise<ListGamesResult> {
+    const limit = clampLimit(options.limit)
+    const offset = Math.max(0, options.offset ?? 0)
+    const providerId = options.providerId ?? null
+    const status = options.status ?? null
+
+    const rows = (await this.sql`
+      select * from games
+      where (${providerId}::text is null or white_provider_id = ${providerId} or black_provider_id = ${providerId})
+        and (${status}::text is null or status = ${status})
+      order by created_at desc
+      limit ${limit} offset ${offset}
+    `) as unknown as GameRow[]
+
+    const totals = (await this.sql`
+      select count(*)::int as total from games
+      where (${providerId}::text is null or white_provider_id = ${providerId} or black_provider_id = ${providerId})
+        and (${status}::text is null or status = ${status})
+    `) as unknown as Array<{ total: number }>
+
+    return { games: rows.map(rowToSummary), total: totals[0]?.total ?? 0 }
+  }
+
+  async stats(): Promise<GameStats> {
+    // Una fila por (provider, lado); agregamos en JS: pocas filas y queda claro.
+    const providerRows = (await this.sql`
+      select side_provider as provider_id,
+             count(*)::int as games,
+             sum(case when winner = side then 1 else 0 end)::int as wins,
+             sum(case when winner is not null and winner <> 'draw' and winner <> side then 1 else 0 end)::int as losses,
+             sum(case when winner = 'draw' then 1 else 0 end)::int as draws,
+             sum(case when outcome->>'kind' = 'FORFEIT' and outcome->>'loser' = side then 1 else 0 end)::int as forfeits,
+             avg(case when winner is not null then jsonb_array_length(moves) end) as avg_moves
+      from games,
+           lateral (values (white_provider_id, 'white'), (black_provider_id, 'black')) as sides(side_provider, side)
+      where side_provider is not null
+      group by side_provider
+      order by games desc
+    `) as unknown as Array<{
+      provider_id: string
+      games: number
+      wins: number
+      losses: number
+      draws: number
+      forfeits: number
+      avg_moves: string | number | null
+    }>
+
+    const headRows = (await this.sql`
+      select white_provider_id as white, black_provider_id as black,
+             sum(case when winner = 'white' then 1 else 0 end)::int as white_wins,
+             sum(case when winner = 'black' then 1 else 0 end)::int as black_wins,
+             sum(case when winner = 'draw' then 1 else 0 end)::int as draws
+      from games
+      where winner is not null and white_provider_id is not null and black_provider_id is not null
+      group by white_provider_id, black_provider_id
+      order by white_wins + black_wins + draws desc
+    `) as unknown as Array<{
+      white: string
+      black: string
+      white_wins: number
+      black_wins: number
+      draws: number
+    }>
+
+    const totalsRows = (await this.sql`
+      select count(*)::int as games,
+             sum(case when winner is not null then 1 else 0 end)::int as finished,
+             sum(case when outcome->>'kind' = 'ABORTED' then 1 else 0 end)::int as aborted
+      from games
+    `) as unknown as Array<{ games: number; finished: number; aborted: number }>
+
+    return {
+      byProvider: providerRows.map((r) => ({
+        providerId: r.provider_id,
+        games: r.games,
+        wins: r.wins,
+        losses: r.losses,
+        draws: r.draws,
+        forfeits: r.forfeits,
+        avgMoves: r.avg_moves === null ? 0 : Math.round(Number(r.avg_moves) * 10) / 10,
+      })),
+      headToHead: headRows.map((r) => ({
+        white: r.white,
+        black: r.black,
+        whiteWins: r.white_wins,
+        blackWins: r.black_wins,
+        draws: r.draws,
+      })),
+      totals: {
+        games: totalsRows[0]?.games ?? 0,
+        finished: totalsRows[0]?.finished ?? 0,
+        aborted: totalsRows[0]?.aborted ?? 0,
+      },
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.sql.end({ timeout: 5 })
+  }
+}
+
+// --- mapeo fila ↔ record ----------------------------------------------------
+
+interface GameRow {
+  id: string
+  created_at: string | Date
+  finished_at: string | Date | null
+  moves: string[]
+  move_reasonings: MoveReasoning[]
+  status: string
+  winner: 'white' | 'black' | 'draw' | null
+  white_provider_id: string | null
+  black_provider_id: string | null
+  outcome: GameOutcome | null
+}
+
+function iso(value: string | Date | null | undefined): string | undefined {
+  if (value === null || value === undefined) return undefined
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
+}
+
+function rowToRecord(row: GameRow): GameRecord {
+  return {
+    id: row.id,
+    createdAt: iso(row.created_at)!,
+    moves: Array.isArray(row.moves) ? row.moves : [],
+    moveReasonings: Array.isArray(row.move_reasonings) ? row.move_reasonings : [],
+    lastStatus: row.status as GameStatus,
+    winner: row.winner ?? undefined,
+    finishedAt: iso(row.finished_at),
+    whiteProviderId: row.white_provider_id ?? undefined,
+    blackProviderId: row.black_provider_id ?? undefined,
+    outcome: row.outcome ?? undefined,
+  }
+}
+
+function rowToSummary(row: GameRow): GameSummary {
+  return {
+    id: row.id,
+    createdAt: iso(row.created_at)!,
+    finishedAt: iso(row.finished_at),
+    status: row.status as GameStatus,
+    winner: row.winner ?? undefined,
+    moveCount: Array.isArray(row.moves) ? row.moves.length : 0,
+    whiteProviderId: row.white_provider_id ?? undefined,
+    blackProviderId: row.black_provider_id ?? undefined,
+    outcome: row.outcome ?? undefined,
+  }
+}

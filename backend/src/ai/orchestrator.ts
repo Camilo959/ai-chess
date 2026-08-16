@@ -88,9 +88,9 @@ export function createOrchestrator(deps: {
     return running.has(gameId)
   }
 
-  /** Validación síncrona + arranque asíncrono (nunca bloquea al llamador). */
-  function start(gameId: string, input: StartLoopInput): StartLoopResult {
-    const record = store.get(gameId)
+  /** Validación + arranque asíncrono (no bloquea al llamador más allá de la validación). */
+  async function start(gameId: string, input: StartLoopInput): Promise<StartLoopResult> {
+    const record = await store.get(gameId)
     if (!record) {
       return { ok: false, status: 404, code: 'GAME_NOT_FOUND', message: `No game found with id "${gameId}".` }
     }
@@ -104,7 +104,7 @@ export function createOrchestrator(deps: {
       return providerNotFound(input.blackProviderId, 'black')
     }
 
-    const view = getGameView(store, gameId)
+    const view = await getGameView(store, gameId)
     if (record.outcome || view?.game.isGameOver()) {
       return {
         ok: false,
@@ -122,6 +122,11 @@ export function createOrchestrator(deps: {
         message: `An AI loop is already running for game "${gameId}". Stop it first with POST /games/${gameId}/stop-ai-loop.`,
       }
     }
+
+    // La partida queda etiquetada con sus providers (para historial/stats).
+    record.whiteProviderId = white.id
+    record.blackProviderId = black.id
+    await store.save(record)
 
     const loop: RunningLoop = { abort: new AbortController(), stoppedManually: false, startedAt: Date.now() }
     running.set(gameId, loop)
@@ -147,7 +152,7 @@ export function createOrchestrator(deps: {
   async function runLoop(gameId: string, white: ChessAIProvider, black: ChessAIProvider, loop: RunningLoop): Promise<void> {
     try {
       while (!loop.abort.signal.aborted) {
-        const view = getGameView(store, gameId)
+        const view = await getGameView(store, gameId)
         if (!view) break
         if (view.record.outcome || view.game.isGameOver()) break // el estado final ya se publicó al aplicarlo
 
@@ -171,10 +176,22 @@ export function createOrchestrator(deps: {
           break
         }
 
+        // El razonamiento se persiste junto con la jugada (para replay/análisis).
+        const reasonings = (view.record.moveReasonings ??= [])
+        const reasoningEntry = {
+          san: asked.move,
+          by: color,
+          providerId: provider.id,
+          reasoning: asked.reasoning,
+          at: new Date().toISOString(),
+        }
+        reasonings.push(reasoningEntry)
+
         let state: GameState | undefined
         try {
-          state = applyMoveToGame(store, gameId, asked.move)
+          state = await applyMoveToGame(store, gameId, asked.move)
         } catch (err) {
+          reasonings.pop() // la jugada no se aplicó: tampoco su razonamiento
           // El adaptador ya validó contra legalMoves: si el árbitro rechaza
           // igual, es una condición de carrera terminal — FORFEIT defensivo.
           if (err instanceof IllegalMoveError) {
@@ -191,7 +208,7 @@ export function createOrchestrator(deps: {
 
       // Stop manual con la partida aún activa → desenlace administrativo visible.
       if (loop.stoppedManually) {
-        const view = getGameView(store, gameId)
+        const view = await getGameView(store, gameId)
         if (view && !view.record.outcome && !view.game.isGameOver()) {
           await finishWith(gameId, { kind: 'ABORTED', reason: 'stopped manually' })
         }
@@ -248,7 +265,7 @@ export function createOrchestrator(deps: {
   }
 
   async function finishWith(gameId: string, outcome: Omit<GameOutcome, 'at'>): Promise<void> {
-    const state = setGameOutcome(store, gameId, { ...outcome, at: new Date().toISOString() })
+    const state = await setGameOutcome(store, gameId, { ...outcome, at: new Date().toISOString() })
     if (state) {
       log.warn(`[ai-loop] game=${gameId} ${outcome.kind}: ${outcome.reason}`)
       await publishBestEffort(gameId, state)

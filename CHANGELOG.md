@@ -7,6 +7,47 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 5] — 2026-08-16
+
+Persistencia en Postgres (Supabase, plan gratuito), historial de partidas y
+estadísticas por modelo. La BD se elige por su SQL: las agregaciones (win-rate,
+head-to-head) son queries naturales; 500MB gratis; auth gratis para la Etapa 7.
+
+### Añadido (backend)
+
+- `sql/schema.sql` + `PostgresGameStore` (postgres.js): conexión directa con
+  `DATABASE_URL`; sin la variable, store en memoria (degradación elegante,
+  igual que Portal). La BD nunca se expone al frontend.
+- Interfaz `GameStore` extendida y ahora **asíncrona** (un store real no puede
+  ser síncrono): `create/get/save` + `list({limit, offset, providerId,
+  status})` y `stats()` (por provider: W/L/D/forfeits/jugadas medias;
+  head-to-head; totales). Ambas implementaciones pasan la misma interfaz.
+- `GameRecord` ampliado: `whiteProviderId`/`blackProviderId` (los fija
+  `start-ai-loop`), `lastStatus`, `winner`, `finishedAt` y
+  `moveReasonings` — **el razonamiento de cada jugada de IA ahora se
+  persiste** (antes se descartaba; alimentará el replay de la Etapa 9).
+  `gameService` fija winner/finishedAt en mates, tablas y desenlaces.
+- Endpoints: `GET /games` (historial paginado con filtros), `GET /stats`,
+  `GET /ai-providers`. Scripts: `scripts/migrate-db.ts` (aplica schema) y
+  `scripts/test-db.ts` (integración real, con limpieza).
+- Tests: 52 en total (nuevos: list/stats en memoria, winner vía gameService,
+  razonamientos+providers persistidos por el orquestador).
+
+### Añadido (frontend)
+
+- `/games`: historial con filtros (modelo, estado), paginación y enlace a
+  cada partida. `/stats`: tabla por modelo (win-rate, forfeits, media) y
+  head-to-head. Nav: Nueva partida · Historial · Estadísticas.
+
+### Verificación real
+
+- Loop gemini-vs-groq en vivo: **mate real de Gemini en 6 jugadas**
+  (`4.Ng5 Nh5 5.Qxh5 Na5 6.Qxf7#`) visible en el historial ("⚪ ganan
+  blancas") y en estadísticas (gemini 100%, groq 0%).
+- Pendiente del usuario: crear el proyecto Supabase, poner `DATABASE_URL`
+  en `backend/.env` y correr `migrate-db.ts` + `test-db.ts` para activar la
+  persistencia real (hasta entonces sigue en memoria).
+
 ## [Etapa 4] — 2026-08-16
 
 Loop autónomo IA vs IA con publicación al canal de Portal desde el backend.
@@ -211,11 +252,15 @@ Núcleo del backend: motor de ajedrez arbitrado, sin IA ni tiempo real.
   inmutabilidad ante ilegales, store en memoria.
 - `README.md` del backend con endpoints, errores y decisiones de diseño.
 
-## Pendiente / próximas etapas
+## Pendiente / próximas etapas (roadmap acordado)
 
-- **Pendiente del usuario**: la clave `GROQ_API_KEY` de `backend/.env` volvió
-  a dar 401 (verificado también con el script manual) — regenerarla en
-  console.groq.com. El loop quedó demostrado con gemini-vs-gemini.
-- **Etapa 5+**: UI para arrancar loops desde el navegador (elegir providers
-  por color), autenticación de usuarios (tokens Portal), persistencia real
-  del `GameStore`, endurecer la confianza del canal.
+- **Etapa 6 — UI de lanzamiento**: la home se vuelve landing + selector de
+  providers por color + botón "Iniciar partida IA" → espectador en vivo.
+- **Etapa 7 — Login**: Supabase Auth (gratis); partidas asociadas a usuario.
+- **Etapa 8 — API keys por usuario (BYO)**: cifradas en BD, usadas solo por
+  el backend. Requiere la 7.
+- **Etapa 9 — Torneos y ELO + replay paso a paso** (consume los
+  razonamientos persistidos en la 5).
+- **Etapa 10 — Deploy público** (Vercel + Railway/Render/Fly + Supabase).
+- Ideas: chat/presencia de espectadores (Portal ya lo trae), análisis
+  post-partida, exportar PGN, humano-vs-IA, aperturas ECO, rate-limiting.

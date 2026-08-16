@@ -45,12 +45,14 @@ const JSON_INSTRUCTION =
  *  Parametrizado 100% por configuración; nunca se escribe código por proveedor. */
 export class OpenAICompatibleProvider implements ChessAIProvider {
   readonly id: string
+  readonly displayName: string
   private readonly cfg: OpenAICompatibleConfig
   private readonly fetchImpl: FetchLike
   private readonly timeoutMs: number
 
   constructor(cfg: OpenAICompatibleConfig, deps: OpenAICompatibleDeps = {}) {
     this.id = cfg.id
+    this.displayName = cfg.displayName
     this.cfg = cfg
     this.fetchImpl = deps.fetchImpl ?? fetch
     this.timeoutMs = deps.timeoutMs ?? cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS

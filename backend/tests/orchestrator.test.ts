@@ -87,7 +87,7 @@ function buildTestApp(deps: {
 }
 
 async function newGame(store: InMemoryGameStore): Promise<string> {
-  return store.create().id
+  return (await store.create()).id
 }
 
 async function getState(app: FastifyInstance, id: string): Promise<GameState & { aiLoopRunning: boolean }> {
@@ -105,7 +105,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     const { app, store, orchestrator } = buildTestApp({ white, black, options: { maxMoves: 3 } })
     const id = await newGame(store)
 
-    expect(orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })).toEqual({ ok: true })
+    expect(await orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })).toEqual({ ok: true })
     await until(() => !orchestrator.isRunning(id))
 
     const state = await getState(app, id)
@@ -124,7 +124,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     const { app, store, orchestrator } = buildTestApp({ white, black, options: { maxMoves: 2 } })
     const id = await newGame(store)
 
-    orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
+    await orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
     await until(() => !orchestrator.isRunning(id))
 
     expect(white.calls.length).toBeGreaterThanOrEqual(2)
@@ -146,7 +146,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     })
     const id = await newGame(store)
 
-    orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
+    await orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
     await until(() => !orchestrator.isRunning(id))
 
     expect(white.calls.length).toBe(3)
@@ -174,7 +174,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     const { app, store, orchestrator, publisher } = buildTestApp({ white, black, options: { maxMoves: 50 } })
     const id = await newGame(store)
 
-    orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
+    await orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
     await until(() => !orchestrator.isRunning(id))
 
     const state = await getState(app, id)
@@ -183,6 +183,15 @@ describe('orchestrator: loop IA-vs-IA', () => {
     expect(state.outcome).toBeUndefined()
     expect(publisher.published.length).toBe(4)
     expect(publisher.published.at(-1)?.state.isCheckmate).toBe(true)
+
+    // Razonamientos y providers quedan persistidos en el record (Etapa 5).
+    const saved = await store.get(id)
+    expect(saved?.moveReasonings).toHaveLength(4)
+    expect(saved?.moveReasonings?.[0]).toMatchObject({ san: 'f3', by: 'white', providerId: 'white-ai' })
+    expect(saved?.moveReasonings?.[1]).toMatchObject({ san: 'e5', by: 'black', providerId: 'black-ai' })
+    expect(saved?.winner).toBe('black')
+    expect(saved?.whiteProviderId).toBe('white-ai')
+    expect(saved?.blackProviderId).toBe('black-ai')
   })
 
   it('para por tope de jugadas con ABORTED y publica el desenlace', async () => {
@@ -191,7 +200,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     const { app, store, orchestrator, publisher } = buildTestApp({ white, black, options: { maxMoves: 4 } })
     const id = await newGame(store)
 
-    orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
+    await orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
     await until(() => !orchestrator.isRunning(id))
 
     const state = await getState(app, id)
@@ -207,7 +216,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     const { app, store, orchestrator } = buildTestApp({ white, black, options: { maxDurationMs: 0 } })
     const id = await newGame(store)
 
-    orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
+    await orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
     await until(() => !orchestrator.isRunning(id))
 
     const state = await getState(app, id)
@@ -229,7 +238,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     })
     const id = await newGame(store)
 
-    orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
+    await orchestrator.start(id, { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' })
     await until(() => !orchestrator.isRunning(id))
 
     const state = await getState(app, id)
@@ -255,7 +264,7 @@ describe('orchestrator: control manual y endpoints', () => {
     })
     const id = await newGame(store)
 
-    orchestrator.start(id, { whiteProviderId: 'hang-ai', blackProviderId: 'black-ai' })
+    await orchestrator.start(id, { whiteProviderId: 'hang-ai', blackProviderId: 'black-ai' })
     await until(() => orchestrator.isRunning(id))
     expect(orchestrator.stop(id)).toBe(true)
     await until(() => !orchestrator.isRunning(id))
