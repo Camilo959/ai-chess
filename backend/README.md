@@ -88,15 +88,46 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | HTTP | `error`              | Cuándo                                            |
 | ---- | -------------------- | ------------------------------------------------- |
 | 400  | `ILLEGAL_MOVE`       | La jugada no es legal en la posición actual       |
-| 400  | `GAME_ALREADY_OVER`  | La partida terminó (mate, tablas, ahogado...)     |
+| 400  | `GAME_ALREADY_OVER`  | La partida terminó (mate, tablas, FORFEIT/ABORTED) |
 | 400  | `INVALID_REQUEST`    | El cuerpo no cumple el schema (falta `move`, ...) |
 | 404  | `GAME_NOT_FOUND`     | No existe partida con ese id                      |
 | 404  | `UNKNOWN_AI_PROVIDER`| `providerId` no está declarado en la config       |
+| 409  | `AI_LOOP_IN_PROGRESS`| Hay un loop IA en curso: la partida la llevan las IAs |
+| 409  | `LOOP_ALREADY_RUNNING`| Ya hay un loop para esa partida                  |
 | 502  | `AI_REQUEST_FAILED`  | Red/HTTP/ falta la API key del proveedor          |
 | 502  | `AI_EMPTY_RESPONSE` / `AI_MALFORMED_RESPONSE` | El modelo no respondió algo utilizable |
 | 502  | `AI_ILLEGAL_MOVE`    | La jugada del modelo no está en la lista de legales (tablero intacto) |
 | 504  | `AI_TIMEOUT`         | El proveedor no respondió dentro del timeout      |
 | 500  | `INTERNAL_ERROR`     | Error inesperado del servidor                     |
+
+## Loop autónomo IA vs IA (Etapa 4)
+
+```bash
+# Arranca el loop asíncrono (202; el estado avanza por el canal de Portal o polling)
+curl -X POST http://localhost:3000/games/<id>/start-ai-loop \
+  -H "Content-Type: application/json" \
+  -d '{"whiteProviderId": "gemini", "blackProviderId": "groq"}'
+
+# Corte manual de emergencia
+curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
+```
+
+- `GET /games/:id` incluye `aiLoopRunning`.
+- Mientras el loop corre, `POST /move` y `POST /ai-move` responden
+  **409 `AI_LOOP_IN_PROGRESS`**.
+- **Reintentos**: hasta `AI_LOOP_MAX_ATTEMPTS` (3) por jugada; cada rechazo
+  vuelve al modelo como `feedback` en el prompt. Agotados → **FORFEIT**
+  (derrota del bando correspondiente, estado terminal).
+- **Salvaguardas**: tope de jugadas (`AI_LOOP_MAX_MOVES`, 150 plies) y de
+  tiempo (`AI_LOOP_MAX_DURATION_MS`, 30 min) → **ABORTED** con `reason`.
+- **Publicación Portal best-effort**: cada jugada aplicada se publica al
+  canal `game:{id}` desde el backend (viabilidad Node verificada en el
+  Paso 0 de la Etapa 4). Si el publish falla, se loguea y la partida
+  continúa — el árbitro es la fuente de verdad, no el canal.
+- Variables del loop en `.env`: `AI_LOOP_DELAY_MS` (2500),
+  `AI_LOOP_MAX_MOVES` (150), `AI_LOOP_MAX_DURATION_MS` (1800000),
+  `AI_LOOP_MAX_ATTEMPTS` (3), `PORTAL_API_KEY` (publicable; sin ella el
+  loop corre igual, solo sin difusión).
 
 ## Proveedores de IA (Etapa 3)
 
@@ -138,7 +169,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 38 tests):
+Cobertura (Vitest, 49 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -154,6 +185,11 @@ Cobertura (Vitest, 38 tests):
   legales, timeout, respuestas vacías/malformadas, HTTP de error, API key
   ausente, endpoint `/ai-move` (aplicar/502/504/404) y genericidad con una
   tercera entrada de configuración ficticia.
+- `tests/orchestrator.test.ts` — loop IA-vs-IA con providers guionizados:
+  alternancia de turnos, reintento con feedback, FORFEIT al agotar intentos
+  (y bloqueo de jugadas posteriores), parada por jaque mate, topes de
+  jugadas/tiempo, publish best-effort ante publisher caído, stop manual con
+  provider colgado, 409s de los endpoints y `aiLoopRunning`.
 
 Los tests usan `app.inject()` de Fastify: peticiones HTTP simuladas sin abrir
 puertos, cada suite con su app y su store aislados.
@@ -163,18 +199,22 @@ puertos, cada suite con su app y su store aislados.
 ```
 backend/
 ├── src/
-│   ├── server.ts              # entry point: escucha en el puerto
+│   ├── server.ts              # entry point: carga .env y escucha en el puerto
 │   ├── app.ts                 # construye la app Fastify (testeable con inject)
 │   ├── routes/
-│   │   └── games.routes.ts    # POST /games · /move · /ai-move · GET /games/:id
+│   │   └── games.routes.ts    # POST /games · /move · /ai-move · /start-ai-loop ·
+│   │                          #   /stop-ai-loop · GET /games/:id
 │   ├── services/
 │   │   ├── gameStore.ts       # interfaz GameStore + InMemoryGameStore
-│   │   └── gameService.ts     # aplicar jugada (servicio interno compartido)
+│   │   └── gameService.ts     # aplicar jugada y desenlaces (servicio interno)
 │   ├── ai/
 │   │   ├── provider.ts        # ChessAIProvider + AIProviderError tipado
 │   │   ├── openaiCompatible.ts# adaptador único, parametrizado por config
 │   │   ├── providers.config.ts# declarar proveedores aquí (no código)
-│   │   └── registry.ts        # registro id → provider desde la config
+│   │   ├── registry.ts        # registro id → provider desde la config
+│   │   └── orchestrator.ts    # loop IA-vs-IA: turnos, reintentos, salvaguardas
+│   ├── realtime/
+│   │   └── portalPublisher.ts # GamePublisher: Portal desde Node + NullPublisher
 │   ├── chess/
 │   │   └── gameState.ts       # wrapper de chess.js: SAN/UCI, snapshot, estado
 │   └── types.ts               # tipos compartidos (GameState, GameRecord, ...)

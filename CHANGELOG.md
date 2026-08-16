@@ -7,6 +7,55 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 4] — 2026-08-16
+
+Loop autónomo IA vs IA con publicación al canal de Portal desde el backend.
+
+### Paso 0: Portal desde Node — VIABLE (verificado, no asumido)
+
+`@portalsdk/core` es un cliente WebSocket de JS puro (partysocket, cero APIs
+de navegador). Sondas reales con la clave publicable: import y conexión desde
+Node (`connecting → ready`, identidad anónima minteada), `send()` con ack, y
+**dos clientes Node: uno publicó y el otro recibió**. Nota: Portal no hace
+eco al propio emisor (diseño), lo que inicialmente pareció un fallo.
+
+### Añadido (backend)
+
+- `src/realtime/portalPublisher.ts`: interfaz `GamePublisher` +
+  `PortalGamePublisher` (@portalsdk/core desde Node, mismo sobre que el
+  frontend) + `NullPublisher` (sin `PORTAL_API_KEY`, el loop corre sin
+  difusión). `server.ts` ahora carga `.env` con `process.loadEnvFile()`.
+- `src/ai/orchestrator.ts`: loop que alterna turnos (provider por color),
+  aplica TODO por `gameService.applyMoveToGame`, y publica best-effort tras
+  cada jugada — **un fallo de publish se loguea y la partida continúa**.
+  Reintentos con `feedback` en el prompt (`AI_LOOP_MAX_ATTEMPTS`, 3);
+  agotados → **FORFEIT** del bando. Salvaguardas: tope de jugadas
+  (`AI_LOOP_MAX_MOVES`, 150) y tiempo (`AI_LOOP_MAX_DURATION_MS`, 30 min) →
+  **ABORTED**. Ritmo observable (`AI_LOOP_DELAY_MS`, 2500). Un loop por
+  partida; stop manual corta incluso con provider colgado (race contra
+  AbortSignal) y fija ABORTED.
+- `GameOutcome` en `GameRecord`/`GameState`: FORFEIT/ABORTED con `loser` y
+  `reason`; estados terminales también para humanos (`applyMoveToGame`
+  los respeta). Frontend: etiquetas y razón visibles.
+- Endpoints: `POST /games/:id/start-ai-loop` (202 asíncrono; valida
+  providers/partida), `POST /games/:id/stop-ai-loop` (200 idempotente),
+  `GET /games/:id` ahora incluye `aiLoopRunning`. Con loop activo,
+  `POST /move` y `/ai-move` → **409 `AI_LOOP_IN_PROGRESS`**; segundo
+  start → 409 `LOOP_ALREADY_RUNNING`.
+- 11 tests nuevos (49 en total): alternancia, reintento con feedback,
+  FORFEIT (y bloqueo posterior), mate, topes, best-effort, stop con
+  provider colgado, endpoints y 409s.
+
+### Verificación real
+
+- Loop `gemini vs groq`: Gemini jugó `1. e4` y el espectador del navegador
+  la recibió por Portal **publicada desde el backend**; la clave de Groq
+  volvió a dar 401 → 3 reintentos reales → **FORFEIT de negras con razón
+  completa**, también visible en el espectador.
+- Loop `gemini vs gemini` (demo, 6 jugadas): partida italiana correcta
+  `1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6`, jugada a jugada en el espectador, y
+  cierre por tope (`ABORTED — move limit reached (6 moves)`).
+
 ## [Etapa 3] — 2026-08-16
 
 Adaptador de IA genérico y configurable. Sin loop automático, sin tocar
@@ -164,9 +213,9 @@ Núcleo del backend: motor de ajedrez arbitrado, sin IA ni tiempo real.
 
 ## Pendiente / próximas etapas
 
-- **Etapa 4**: loop automático IA-vs-IA sobre `gameService.applyMoveToGame`
-  (ya extraído). La publicación al canal Portal la hará el orquestador
-  (la lógica de recepción con chequeo de versión está resuelta desde la
-  Etapa 2).
-- Etapas posteriores: autenticación de usuarios (tokens Portal), persistencia
-  real del `GameStore`, endurecer la confianza del canal.
+- **Pendiente del usuario**: la clave `GROQ_API_KEY` de `backend/.env` volvió
+  a dar 401 (verificado también con el script manual) — regenerarla en
+  console.groq.com. El loop quedó demostrado con gemini-vs-gemini.
+- **Etapa 5+**: UI para arrancar loops desde el navegador (elegir providers
+  por color), autenticación de usuarios (tokens Portal), persistencia real
+  del `GameStore`, endurecer la confianza del canal.
