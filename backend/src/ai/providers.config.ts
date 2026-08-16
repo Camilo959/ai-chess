@@ -23,10 +23,12 @@ export const providerConfigs: OpenAICompatibleConfig[] = [
   },
   {
     id: 'groq',
-    displayName: 'Groq · Llama 3.1 8B Instant',
+    displayName: 'Groq · Llama 3.3 70B',
     baseURL: 'https://api.groq.com/openai/v1',
     apiKeyEnvVar: 'GROQ_API_KEY',
-    model: 'llama-3.1-8b-instant',
+    // llama-3.1-8b-instant aparece en /models pero Groq responde 401 engañoso
+    // al inferir con él; 3.3-70b verificado funcionando (y juega mejor).
+    model: 'llama-3.3-70b-versatile',
     supportsFunctionCalling: true,
     // Timeout ampliado para dar margen a respuestas con thinking y variaciones
     // de latencia de la API.
