@@ -7,6 +7,60 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 3] — 2026-08-16
+
+Adaptador de IA genérico y configurable. Sin loop automático, sin tocar
+Portal. Cualquier servicio OpenAI-compatible se conecta agregando
+configuración, sin código por proveedor.
+
+### Añadido (backend)
+
+- `src/ai/provider.ts`: interfaz `ChessAIProvider` + error tipado
+  `AIProviderError` (`REQUEST_FAILED`, `TIMEOUT`, `EMPTY_RESPONSE`,
+  `MALFORMED_RESPONSE`, `ILLEGAL_MOVE`) — nunca excepciones crudas.
+- `src/ai/openaiCompatible.ts`: adaptador ÚNICO parametrizado por
+  `baseURL`/`apiKeyEnvVar`/`model`/`supportsFunctionCalling`/`timeoutMs`
+  (default 15s, AbortController). Con function calling: la lista de legales
+  viaja como **enum del parámetro** del tool `play_move`; sin él: JSON
+  estricto por prompt con parser tolerante a markdown. La respuesta se
+  valida SIEMPRE contra `legalMoves` antes de aceptarse.
+- `src/ai/providers.config.ts`: proveedores declarados por configuración.
+  Configurados: `gemini` (Gemini 3.5 Flash Lite vía endpoint
+  OpenAI-compatible) y `groq` (Llama 3.1 8B Instant), ambos con function
+  calling y `timeoutMs: 45_000` (margen para thinking y picos de latencia;
+  los 15s por defecto se quedaban cortos — ajuste hecho solo en config).
+  Agregar uno nuevo = una entrada + su key en `.env`.
+- `src/ai/registry.ts`: registro id → provider construido desde la config,
+  inyectable para tests.
+- `src/services/gameService.ts` (extracción): `applyMoveToGame()` compartido
+  por `POST /move` y el nuevo endpoint — nunca HTTP interno; será la pieza
+  que consuma el loop de la Etapa 4.
+- `POST /games/:id/ai-move` (temporal): busca el provider, pide la jugada y
+  la aplica por el mismo servicio del árbitro con defensa en profundidad.
+  Errores mapeados: 400 `UNKNOWN_AI_PROVIDER`, 502 `AI_*`, 504 `AI_TIMEOUT`.
+- `scripts/test-ai-move.ts`: script manual con llamadas reales (una por
+  proveedor) sobre la posición 1.e4 e5 2.Nf3; carga `.env` con
+  `process.loadEnvFile()`. `.env.example` añadido.
+- 14 tests nuevos con HTTP mockeado (38 en total), incluida la **prueba de
+  genericidad**: una tercera entrada ficticia sin function calling funciona
+  sin tocar el adaptador.
+
+### Verificación con proveedores reales
+
+Script manual sobre 1.e4 e5 2.Nf3 (juegan negras; la canónica es Nc6):
+
+- **Gemini 3.5 Flash Lite** ✅ — `Nc6` en 1493 ms.
+  Razonamiento: "Defend the e5 pawn and develop a piece naturally."
+- **Groq · Llama 3.1 8B Instant** ✅ — `Nc6` en 626 ms.
+  Razonamiento: "Develop the knight to a good central square, supporting the
+  e5 pawn."
+
+Ambos eligieron la jugada canónica con razonamiento coherente. Nota del
+camino: la primera pasada con Gemini 2.5 Flash dió timeout a los 15s
+default y la key inicial de Groq dió 401 — ambos se resolvieron por
+configuración/`.env` (timeout 45s y clave regenerada), sin tocar el
+adaptador.
+
 ## [Etapa 2] — 2026-08-15
 
 Tiempo real con Portal (useportal.co) y vista de espectador por link. El
@@ -110,9 +164,9 @@ Núcleo del backend: motor de ajedrez arbitrado, sin IA ni tiempo real.
 
 ## Pendiente / próximas etapas
 
-- **Etapa 3**: jugadores IA (Gemini/DeepSeek). Pendiente de diseño: Portal no
-  permite publicar desde el backend, así que las jugadas de IA las publicará
-  al canal el orquestador que las genere (la lógica de recepción con chequeo
-  de versión ya está resuelta y probada en la Etapa 2).
+- **Etapa 4**: loop automático IA-vs-IA sobre `gameService.applyMoveToGame`
+  (ya extraído). La publicación al canal Portal la hará el orquestador
+  (la lógica de recepción con chequeo de versión está resuelta desde la
+  Etapa 2).
 - Etapas posteriores: autenticación de usuarios (tokens Portal), persistencia
   real del `GameStore`, endurecer la confianza del canal.

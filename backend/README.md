@@ -91,7 +91,46 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 400  | `GAME_ALREADY_OVER`  | La partida terminó (mate, tablas, ahogado...)     |
 | 400  | `INVALID_REQUEST`    | El cuerpo no cumple el schema (falta `move`, ...) |
 | 404  | `GAME_NOT_FOUND`     | No existe partida con ese id                      |
+| 404  | `UNKNOWN_AI_PROVIDER`| `providerId` no está declarado en la config       |
+| 502  | `AI_REQUEST_FAILED`  | Red/HTTP/ falta la API key del proveedor          |
+| 502  | `AI_EMPTY_RESPONSE` / `AI_MALFORMED_RESPONSE` | El modelo no respondió algo utilizable |
+| 502  | `AI_ILLEGAL_MOVE`    | La jugada del modelo no está en la lista de legales (tablero intacto) |
+| 504  | `AI_TIMEOUT`         | El proveedor no respondió dentro del timeout      |
 | 500  | `INTERNAL_ERROR`     | Error inesperado del servidor                     |
+
+## Proveedores de IA (Etapa 3)
+
+Cualquier servicio que hable el protocolo **OpenAI-compatible chat
+completions** se conecta agregando UNA entrada a
+`src/ai/providers.config.ts` + su API key en `.env` (copiada de
+`.env.example`). No se escribe código por proveedor: el adaptador único
+`OpenAICompatibleProvider` se parametriza por `baseURL`, `apiKeyEnvVar`,
+`model`, `supportsFunctionCalling` y `timeoutMs`.
+
+- Con function calling: la lista de jugadas legales viaja como **enum del
+  parámetro** del tool `play_move` — el modelo queda restringido, y aún así
+  la respuesta se re-valida contra la lista.
+- Sin function calling: JSON estricto por prompt + parser tolerante a
+  markdown + misma validación.
+- La jugada elegida se aplica SIEMPRE a través del mismo servicio interno
+  (`gameService.applyMoveToGame`) que usa `POST /move` — el árbitro juzga dos
+  veces, defensa en profundidad.
+
+Endpoint temporal de prueba:
+
+```bash
+curl -X POST http://localhost:3000/games/<id>/ai-move \
+  -H "Content-Type: application/json" \
+  -d '{"providerId": "gemini"}'
+```
+
+Script manual (llamadas reales, una por proveedor configurado):
+
+```bash
+npx tsx scripts/test-ai-move.ts
+```
+
+Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 
 ## Tests
 
@@ -99,7 +138,7 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 npm test
 ```
 
-Cobertura de la Etapa 1 (Vitest):
+Cobertura (Vitest, 38 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -110,6 +149,11 @@ Cobertura de la Etapa 1 (Vitest):
 - `tests/gameState.test.ts` — wrapper del motor: SAN/UCI (con promoción),
   inmutabilidad ante jugadas ilegales, reconstrucción desde historial, snapshot.
 - `tests/gameStore.test.ts` — la implementación en memoria de `GameStore`.
+- `tests/ai-provider.test.ts` — adaptador OpenAI-compatible con HTTP mockeado:
+  function calling con enum, fallback JSON (con markdown), jugada fuera de
+  legales, timeout, respuestas vacías/malformadas, HTTP de error, API key
+  ausente, endpoint `/ai-move` (aplicar/502/504/404) y genericidad con una
+  tercera entrada de configuración ficticia.
 
 Los tests usan `app.inject()` de Fastify: peticiones HTTP simuladas sin abrir
 puertos, cada suite con su app y su store aislados.
@@ -122,12 +166,20 @@ backend/
 │   ├── server.ts              # entry point: escucha en el puerto
 │   ├── app.ts                 # construye la app Fastify (testeable con inject)
 │   ├── routes/
-│   │   └── games.routes.ts    # POST /games · POST /games/:id/move · GET /games/:id
+│   │   └── games.routes.ts    # POST /games · /move · /ai-move · GET /games/:id
 │   ├── services/
-│   │   └── gameStore.ts       # interfaz GameStore + InMemoryGameStore
+│   │   ├── gameStore.ts       # interfaz GameStore + InMemoryGameStore
+│   │   └── gameService.ts     # aplicar jugada (servicio interno compartido)
+│   ├── ai/
+│   │   ├── provider.ts        # ChessAIProvider + AIProviderError tipado
+│   │   ├── openaiCompatible.ts# adaptador único, parametrizado por config
+│   │   ├── providers.config.ts# declarar proveedores aquí (no código)
+│   │   └── registry.ts        # registro id → provider desde la config
 │   ├── chess/
 │   │   └── gameState.ts       # wrapper de chess.js: SAN/UCI, snapshot, estado
 │   └── types.ts               # tipos compartidos (GameState, GameRecord, ...)
+├── scripts/
+│   └── test-ai-move.ts        # manual: una llamada real por proveedor
 └── tests/
 ```
 
