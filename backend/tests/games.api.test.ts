@@ -25,6 +25,19 @@ async function play(id: string, move: string) {
   })
 }
 
+describe('CORS', () => {
+  it('incluye la cabecera access-control-allow-origin para el origen del frontend', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/health',
+      headers: { origin: 'http://localhost:3001' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['access-control-allow-origin']).toBe('http://localhost:3001')
+  })
+})
+
 describe('POST /games', () => {
   it('crea una partida con id UUID v4 y posición inicial', async () => {
     const res = await app.inject({ method: 'POST', url: '/games' })

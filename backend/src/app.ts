@@ -1,3 +1,4 @@
+import cors from '@fastify/cors'
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify'
 import { buildGameRoutes } from './routes/games.routes.js'
 import { InMemoryGameStore, type GameStore } from './services/gameStore.js'
@@ -7,6 +8,8 @@ export interface BuildAppOptions {
   store?: GameStore
   /** Logger de Fastify. Apagado por defecto para no ensuciar la salida de tests. */
   logger?: boolean
+  /** Origen permitido en CORS: cadena, lista o true para reflejar cualquiera. */
+  corsOrigin?: string | string[] | boolean
 }
 
 /**
@@ -16,6 +19,12 @@ export interface BuildAppOptions {
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: options.logger ?? false })
   const store = options.store ?? new InMemoryGameStore()
+
+  // CORS para el frontend (http://localhost:3001 en dev, configurable al desplegar).
+  // Sin await: inject()/listen() esperan la cola de plugins internamente.
+  app.register(cors, {
+    origin: options.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:3001',
+  })
 
   app.get('/health', async () => ({ status: 'ok' }))
 
