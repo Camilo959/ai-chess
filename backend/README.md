@@ -103,7 +103,7 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 ## Loop autónomo IA vs IA (Etapa 4)
 
 ```bash
-# Arranca el loop asíncrono (202; el estado avanza por el canal de Portal o polling)
+# Arranca el loop asíncrono (202; el estado avanza por el WebSocket /games/:id/live)
 curl -X POST http://localhost:3000/games/<id>/start-ai-loop \
   -H "Content-Type: application/json" \
   -d '{"whiteProviderId": "gemini", "blackProviderId": "groq"}'
@@ -120,14 +120,26 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
   (derrota del bando correspondiente, estado terminal).
 - **Salvaguardas**: tope de jugadas (`AI_LOOP_MAX_MOVES`, 150 plies) y de
   tiempo (`AI_LOOP_MAX_DURATION_MS`, 30 min) → **ABORTED** con `reason`.
-- **Publicación Portal best-effort**: cada jugada aplicada se publica al
-  canal `game:{id}` desde el backend (viabilidad Node verificada en el
-  Paso 0 de la Etapa 4). Si el publish falla, se loguea y la partida
-  continúa — el árbitro es la fuente de verdad, no el canal.
+- **Difusión best-effort**: cada jugada aplicada (IA o manual) se publica
+  a los espectadores por WebSocket (ver abajo). Si falla, se loguea y la
+  partida continúa — el árbitro es la fuente de verdad, no el canal.
 - Variables del loop en `.env`: `AI_LOOP_DELAY_MS` (2500),
   `AI_LOOP_MAX_MOVES` (150), `AI_LOOP_MAX_DURATION_MS` (1800000),
-  `AI_LOOP_MAX_ATTEMPTS` (3), `PORTAL_API_KEY` (publicable; sin ella el
-  loop corre igual, solo sin difusión).
+  `AI_LOOP_MAX_ATTEMPTS` (3).
+
+## Tiempo real: WebSocket (Etapa 6)
+
+`GET /games/:id/live` (upgrade a WebSocket, `ws://` o `wss://`). Solo
+lectura: las jugadas siempre entran por REST y el backend difunde.
+
+- Al conectar se envía el snapshot actual (con `aiLoopRunning`); después,
+  uno por cada jugada o desenlace aplicado por el árbitro.
+- Mensaje: `{ "kind": "game-state", "state": GameState sin legalMoves }`.
+- Partida inexistente → cierre con código **4404**.
+- Heartbeat (ping cada 30 s) que corta conexiones muertas.
+- El hub vive en memoria (`src/realtime/gameHub.ts`): funciona con **una sola
+  instancia** del backend. Para escalar horizontalmente haría falta un bus
+  compartido (p. ej. Postgres LISTEN/NOTIFY).
 
 ## Persistencia: Postgres/Supabase (Etapa 5)
 
@@ -240,7 +252,9 @@ backend/
 │   │   ├── registry.ts        # registro id → provider desde la config
 │   │   └── orchestrator.ts    # loop IA-vs-IA: turnos, reintentos, salvaguardas
 │   ├── realtime/
-│   │   └── portalPublisher.ts # GamePublisher: Portal desde Node + NullPublisher
+│   │   └── gameHub.ts         # GamePublisher + hub WebSocket por partida
+│   ├── routes/
+│   │   └── live.routes.ts     # GET /games/:id/live (WebSocket)
 │   ├── chess/
 │   │   └── gameState.ts       # wrapper de chess.js: SAN/UCI, snapshot, estado
 │   └── types.ts               # tipos compartidos (GameState, GameRecord, ...)

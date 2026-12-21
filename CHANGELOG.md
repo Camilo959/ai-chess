@@ -7,6 +7,45 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 6] — 2026-12-21
+
+Lanzador en la home y tiempo real propio por WebSocket: Portal (useportal.co)
+dejó de funcionar y se reemplaza por un hub servido por el backend.
+
+### Cambiado (tiempo real)
+
+- **Backend como única fuente de difusión**: `@fastify/websocket` +
+  `GameHub` (salas por partida, heartbeat, best-effort). Ruta
+  `GET /games/:id/live`: envía el snapshot actual al conectar y luego cada
+  jugada o desenlace; 4404 si la partida no existe.
+- `POST /move` y `/ai-move` ahora difunden también (antes las jugadas manuales
+  las publicaba el navegador).
+- Frontend: `lib/live.ts` (`useGameLive`, reconexión con backoff 1→10 s);
+  `GameView` solo escucha y conserva las reglas de versión (known+1 se
+  aplica, salto → verificación por GET).
+- Eliminados `@portalsdk/*`, `portalPublisher.ts`, `lib/portal.ts`,
+  `PORTAL_API_KEY` y `NEXT_PUBLIC_PORTAL_API_KEY`. También las dependencias
+  `@supabase/*` del backend, que no se usaban.
+
+### Añadido (lanzador)
+
+- Home: selector de modelo por color → "Iniciar partida IA" lleva a la vista
+  de espectador; botón de partida manual.
+- Vista de partida: nombres de los modelos por bando y botón
+  "⏹ Detener partida IA". El snapshot incluye `whiteProviderId`/`blackProviderId`.
+
+### Corregido
+
+- Groq retiró `llama-3.3-70b-versatile` (404 `model_not_found`): ahora
+  `openai/gpt-oss-120b`.
+- `PostgresGameStore` con `prepare: false`, compatible con el pooler de
+  Supabase (puerto 6543).
+
+### Verificación real
+
+- Gemini vs Groq por WebSocket: snapshot inicial, `1.e4 Nf6 2.e5 Ne4` en vivo,
+  stop manual → `ABORTED` difundido. 58 tests (6 nuevos del hub y la ruta WS).
+
 ## [Etapa 5] — 2026-08-16
 
 Persistencia en Postgres (Supabase, plan gratuito), historial de partidas y
@@ -252,15 +291,18 @@ Núcleo del backend: motor de ajedrez arbitrado, sin IA ni tiempo real.
   inmutabilidad ante ilegales, store en memoria.
 - `README.md` del backend con endpoints, errores y decisiones de diseño.
 
-## Pendiente / próximas etapas (roadmap acordado)
+## Pendiente / próximas etapas (roadmap reordenado en la Etapa 6)
 
-- **Etapa 6 — UI de lanzamiento**: la home se vuelve landing + selector de
-  providers por color + botón "Iniciar partida IA" → espectador en vivo.
-- **Etapa 7 — Login**: Supabase Auth (gratis); partidas asociadas a usuario.
-- **Etapa 8 — API keys por usuario (BYO)**: cifradas en BD, usadas solo por
-  el backend. Requiere la 7.
-- **Etapa 9 — Torneos y ELO + replay paso a paso** (consume los
-  razonamientos persistidos en la 5).
-- **Etapa 10 — Deploy público** (Vercel + Railway/Render/Fly + Supabase).
-- Ideas: chat/presencia de espectadores (Portal ya lo trae), análisis
-  post-partida, exportar PGN, humano-vs-IA, aperturas ECO, rate-limiting.
+- **Etapa 7 — Robustez para lo público**: límite de partidas IA simultáneas y
+  rate-limit por IP (sin esto, cualquiera gasta las cuotas de API); cerrar
+  loops huérfanos al reiniciar.
+- **Etapa 8 — Deploy MVP** (Vercel + Railway/Render con 1 instancia +
+  Supabase). Se adelanta para validar pronto el WebSocket en producción.
+- **Etapa 9 — Replay paso a paso + exportar PGN** (consume los razonamientos
+  persistidos en la 5).
+- **Etapa 10 — Login** (Supabase Auth); partidas asociadas a usuario.
+- **Etapa 11 — API keys por usuario (BYO)**: cifradas en BD, usadas solo por
+  el backend. Requiere la 10.
+- **Etapa 12 — Torneos y ELO**.
+- Ideas: chat/presencia de espectadores (sobre el mismo WebSocket), análisis
+  post-partida, humano-vs-IA, aperturas ECO.
