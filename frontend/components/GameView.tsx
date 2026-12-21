@@ -3,37 +3,38 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Chessboard, type PieceDropHandlerArgs } from "react-chessboard";
-import { PortalProvider, useChannel } from "@portalsdk/react";
-import type { ChannelStatus } from "@portalsdk/core";
-import { getGame, sendMove, type GameState, type GameSnapshot } from "@/lib/api";
-import { gameChannelId, portalClient, type GameChannelContent } from "@/lib/portal";
+import { getAIProviders, getGame, sendMove, stopAILoop, type GameSnapshot } from "@/lib/api";
+import { useGameLive, type LiveMessage, type LiveStatus } from "@/lib/live";
 import { STATUS_LABEL } from "@/lib/labels";
 
-const LIVE_LABEL: Record<ChannelStatus, string> = {
-  idle: "tiempo real inactivo",
+const LIVE_LABEL: Record<LiveStatus, string> = {
   connecting: "conectando…",
-  ready: "en vivo",
+  live: "en vivo",
   reconnecting: "reconectando…",
-  degraded: "tiempo real degradado",
-  "degraded-http": "reconectando (publicación por HTTP)",
-  blocked: "canal bloqueado",
+  offline: "sin tiempo real",
 };
+
+function isOver(g: GameSnapshot): boolean {
+  return g.isCheckmate || g.isDraw || g.isStalemate || g.status === "FORFEIT" || g.status === "ABORTED";
+}
 
 /**
  * Motor de sincronización de una partida, compartido por jugador y espectador.
  *
- * Reglas del canal (entrada NO confiable — el árbitro es el REST):
+ * Reglas del WebSocket (entrada NO confiable — el árbitro es el REST):
  * - Versión = moveHistory.length del snapshot.
  * - Evento con versión exactamente known+1 → se pinta directamente.
- * - Versión <= known (eco propio, backfill antiguo) → se ignora.
- * - Salto sospechoso (> known+1, evento falso o fuera de orden) → se ignora
- *   y se pide verificación al árbitro con GET /games/:id.
+ * - Misma versión con estado distinto → desenlace administrativo (FORFEIT/ABORTED).
+ * - Versión <= known (eco de la propia jugada, snapshot al reconectar) → se ignora.
+ * - Salto sospechoso (> known+1, p. ej. tras una reconexión) → se pide
+ *   verificación al árbitro con GET /games/:id.
  */
 function useGameEngine(gameId: string) {
   const [game, setGame] = useState<GameSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loopRunning, setLoopRunning] = useState(false);
   const knownRef = useRef<GameSnapshot | null>(null);
   const busyRef = useRef(false);
   const verifyingRef = useRef(false);
@@ -41,10 +42,13 @@ function useGameEngine(gameId: string) {
   const apply = useCallback((next: GameSnapshot) => {
     knownRef.current = next;
     setGame(next);
+    // aiLoopRunning solo viene en GET y en el primer mensaje del WS.
+    if (next.aiLoopRunning !== undefined) setLoopRunning(next.aiLoopRunning);
+    if (isOver(next)) setLoopRunning(false);
   }, []);
 
-  // Estado inicial siempre autoritario: el espectador que entra a mitad de
-  // partida pinta desde GET /games/:id, no desde el canal.
+  // Estado inicial siempre autoritario desde GET /games/:id (el WS también
+  // envía el snapshot al conectar; el que llegue primero gana por versión).
   useEffect(() => {
     knownRef.current = null;
     setGame(null);
@@ -62,21 +66,23 @@ function useGameEngine(gameId: string) {
       apply(await getGame(gameId));
     } catch {
       // El árbitro no respondió: conservamos el último estado conocido;
-      // el próximo evento del canal reintentará la verificación.
+      // el próximo mensaje del WS reintentará la verificación.
     } finally {
       verifyingRef.current = false;
     }
   }, [gameId, apply]);
 
-  const onChannelMessage = useCallback(
-    (msg: { content?: unknown }) => {
-      const content = msg?.content as GameChannelContent | undefined;
-      const incoming = content?.kind === "game-state" ? content.state : undefined;
+  const onLiveMessage = useCallback(
+    (msg: LiveMessage) => {
+      const incoming = msg.state;
+      if (!incoming || !Array.isArray(incoming.moveHistory)) return;
+      if (incoming.aiLoopRunning !== undefined) setLoopRunning(incoming.aiLoopRunning);
       const known = knownRef.current;
-      if (!incoming || !known || !Array.isArray(incoming.moveHistory)) return;
+      if (!known) return; // el GET inicial manda
 
       const version = incoming.moveHistory.length;
       const knownVersion = known.moveHistory.length;
+      if (version === knownVersion && incoming.status !== known.status) return apply(incoming);
       if (version <= knownVersion) return;
       if (version === knownVersion + 1) apply(incoming);
       else void verifyWithReferee();
@@ -84,9 +90,9 @@ function useGameEngine(gameId: string) {
     [apply, verifyWithReferee],
   );
 
-  /** Envía la jugada al árbitro; si la acepta, aplica y difunde el snapshot COMPLETO de la respuesta. */
+  /** Envía la jugada al árbitro; el backend la difunde a los espectadores. */
   const makeMove = useCallback(
-    (uci: string, publish?: (state: GameSnapshot) => Promise<unknown>) => {
+    (uci: string) => {
       const known = knownRef.current;
       if (!known || busyRef.current) return;
       busyRef.current = true;
@@ -94,17 +100,7 @@ function useGameEngine(gameId: string) {
       setMoveError(null);
 
       sendMove(known.id, uci)
-        .then(async (next) => {
-          apply(next);
-          if (publish) {
-            try {
-              await publish(next);
-            } catch {
-              // La jugada es válida y ya está aplicada; solo falló la difusión.
-              setMoveError("Jugada aplicada, pero no se pudo difundir en tiempo real.");
-            }
-          }
-        })
+        .then(apply)
         .catch((err) => setMoveError(err instanceof Error ? err.message : "Error inesperado"))
         .finally(() => {
           busyRef.current = false;
@@ -114,20 +110,41 @@ function useGameEngine(gameId: string) {
     [apply],
   );
 
-  return { game, loadError, moveError, busy, makeMove, onChannelMessage };
+  /** Corte manual del loop IA; el desenlace ABORTED llega por el WS. */
+  const stopLoop = useCallback(async () => {
+    setMoveError(null);
+    try {
+      await stopAILoop(gameId);
+      setLoopRunning(false);
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : "Error inesperado");
+    }
+  }, [gameId]);
+
+  return { game, loadError, moveError, busy, loopRunning, makeMove, onLiveMessage, stopLoop };
+}
+
+/** id → nombre visible del modelo. */
+function useProviderNames(): Record<string, string> {
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    getAIProviders()
+      .then((r) => setNames(Object.fromEntries(r.providers.map((p) => [p.id, p.displayName]))))
+      .catch(() => {});
+  }, []);
+  return names;
 }
 
 interface BoardPanelProps {
   engine: ReturnType<typeof useGameEngine>;
   gameId: string;
   readOnly: boolean;
-  publish?: (state: GameSnapshot) => Promise<unknown>;
-  liveStatus?: ChannelStatus;
-  realtimeEnabled: boolean;
+  liveStatus: LiveStatus;
 }
 
-function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEnabled }: BoardPanelProps) {
-  const { game, loadError, moveError, busy, makeMove } = engine;
+function BoardPanel({ engine, gameId, readOnly, liveStatus }: BoardPanelProps) {
+  const { game, loadError, moveError, busy, loopRunning, makeMove, stopLoop } = engine;
+  const names = useProviderNames();
 
   const handleDrop = useCallback(
     ({ piece, sourceSquare, targetSquare }: PieceDropHandlerArgs): boolean => {
@@ -136,10 +153,10 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
       const isPawn = piece.pieceType[1] === "P";
       const lastRank = piece.pieceType[0] === "w" ? "8" : "1";
       const promotion = isPawn && targetSquare[1] === lastRank ? "q" : "";
-      makeMove(`${sourceSquare}${targetSquare}${promotion}`, publish);
+      makeMove(`${sourceSquare}${targetSquare}${promotion}`);
       return true;
     },
-    [game, busy, makeMove, publish],
+    [game, busy, makeMove],
   );
 
   if (loadError) {
@@ -161,7 +178,9 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
     );
   }
 
-  const gameOver = game.isCheckmate || game.isDraw || game.isStalemate || game.status === 'FORFEIT' || game.status === 'ABORTED';
+  const gameOver = isOver(game);
+  const isAIGame = Boolean(game.whiteProviderId && game.blackProviderId);
+  const nameOf = (id?: string) => (id ? names[id] ?? id : "");
 
   return (
     <main className="container">
@@ -169,13 +188,19 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
 
       <div className="meta">
         {readOnly && <span className="badge badge-watch">👁 Modo espectador — solo lectura</span>}
-        {realtimeEnabled && liveStatus && (
-          <span className={`badge ${liveStatus === "ready" ? "badge-live" : ""}`}>
-            ● {LIVE_LABEL[liveStatus]}
-          </span>
-        )}
-        {!realtimeEnabled && <span className="badge badge-off">⚡ tiempo real deshabilitado (falta Portal apiKey)</span>}
+        <span className={`badge ${liveStatus === "live" ? "badge-live" : liveStatus === "offline" ? "badge-off" : ""}`}>
+          ● {LIVE_LABEL[liveStatus]}
+        </span>
       </div>
+
+      {isAIGame && (
+        <p className="players">
+          ⚪ <strong>{nameOf(game.whiteProviderId)}</strong> vs ⚫ <strong>{nameOf(game.blackProviderId)}</strong>
+          {loopRunning && !gameOver && (
+            <button className="stop" onClick={stopLoop}>⏹ Detener partida IA</button>
+          )}
+        </p>
+      )}
 
       <div className="board">
         <Chessboard
@@ -183,7 +208,7 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
             id: "board",
             position: game.fen,
             onPieceDrop: readOnly ? undefined : handleDrop,
-            allowDragging: !readOnly && !gameOver,
+            allowDragging: !readOnly && !gameOver && !loopRunning,
           }}
         />
       </div>
@@ -212,9 +237,11 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
       <pre className="pgn">{game.pgn || "(sin jugadas aún)"}</pre>
 
       {readOnly ? (
-        <p>
-          <Link className="share" href={`/game/${gameId}`}>▶ Jugar esta partida</Link>
-        </p>
+        !isAIGame && (
+          <p>
+            <Link className="share" href={`/game/${gameId}`}>▶ Jugar esta partida</Link>
+          </p>
+        )
       ) : (
         <p>
           <Link className="share" href={`/game/${gameId}/watch`}>👁 Compartir vista de espectador</Link>
@@ -224,47 +251,12 @@ function BoardPanel({ engine, gameId, readOnly, publish, liveStatus, realtimeEna
   );
 }
 
-/** Capa de tiempo real: solo se monta si existe el cliente de Portal. */
-function RealtimeGame(props: Omit<BoardPanelProps, "realtimeEnabled" | "publish" | "liveStatus">) {
-  const { send, status } = useChannel<GameChannelContent>({
-    channelId: gameChannelId(props.gameId),
-    onMessage: props.engine.onChannelMessage,
-    history: 10,
-  });
-
-  const publish = useCallback(
-    (state: GameSnapshot) => {
-      // El snapshot del árbitro tal cual, sin legalMoves (ver lib/portal.ts).
-      const { legalMoves: _omit, ...slim } = state as GameState;
-      return send({ content: { kind: "game-state", state: slim } });
-    },
-    [send],
-  );
-
-  return (
-    <BoardPanel
-      {...props}
-      publish={publish}
-      liveStatus={status}
-      realtimeEnabled
-    />
-  );
-}
-
 /**
  * Vista compartida jugador/espectador. readOnly desactiva el drag&drop.
- * Sin NEXT_PUBLIC_PORTAL_API_KEY degrada a REST puro con aviso visible.
+ * Ambos escuchan el WebSocket del backend; ninguno publica.
  */
 export default function GameView({ gameId, readOnly }: { gameId: string; readOnly: boolean }) {
   const engine = useGameEngine(gameId);
-
-  if (!portalClient) {
-    return <BoardPanel engine={engine} gameId={gameId} readOnly={readOnly} realtimeEnabled={false} />;
-  }
-
-  return (
-    <PortalProvider client={portalClient}>
-      <RealtimeGame engine={engine} gameId={gameId} readOnly={readOnly} />
-    </PortalProvider>
-  );
+  const liveStatus = useGameLive(gameId, engine.onLiveMessage);
+  return <BoardPanel engine={engine} gameId={gameId} readOnly={readOnly} liveStatus={liveStatus} />;
 }

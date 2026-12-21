@@ -4,7 +4,7 @@
  * La URL base viene de NEXT_PUBLIC_API_URL (configúrala al desplegar);
  * por defecto apunta al backend local.
  */
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 
 export type GameStatus =
   | "ACTIVE"
@@ -37,11 +37,16 @@ export interface GameState {
   isStalemate: boolean;
   legalMoves: string[];
   moveHistory: string[];
+  /** Modelos de IA de cada bando (partidas IA-vs-IA). */
+  whiteProviderId?: string;
+  blackProviderId?: string;
+  /** Solo en GET /games/:id y en el primer mensaje del WebSocket. */
+  aiLoopRunning?: boolean;
 }
 
 /**
  * Estado que necesita la vista. El REST devuelve también `legalMoves`;
- * el canal de tiempo real no lo difunde (limite de 2KB y sin uso en UI).
+ * el WebSocket no lo difunde (sin uso en la UI).
  */
 export type GameSnapshot = Omit<GameState, "legalMoves">;
 
@@ -152,4 +157,20 @@ export function getStats(): Promise<GameStats> {
 
 export function getAIProviders(): Promise<{ providers: AIProviderInfo[] }> {
   return request<{ providers: AIProviderInfo[] }>("/ai-providers");
+}
+
+export function startAILoop(
+  gameId: string,
+  whiteProviderId: string,
+  blackProviderId: string,
+): Promise<{ started: boolean }> {
+  return request<{ started: boolean }>(`/games/${encodeURIComponent(gameId)}/start-ai-loop`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ whiteProviderId, blackProviderId }),
+  });
+}
+
+export function stopAILoop(gameId: string): Promise<{ stopped: boolean }> {
+  return request<{ stopped: boolean }>(`/games/${encodeURIComponent(gameId)}/stop-ai-loop`, { method: "POST" });
 }
