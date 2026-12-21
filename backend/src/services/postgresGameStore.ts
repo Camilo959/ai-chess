@@ -132,7 +132,7 @@ export class PostgresGameStore implements GameStore {
       from games
       where winner is not null and white_provider_id is not null and black_provider_id is not null
       group by white_provider_id, black_provider_id
-      order by white_wins + black_wins + draws desc
+      order by count(*) desc -- Postgres no admite alias dentro de expresiones del ORDER BY
     `) as unknown as Array<{
       white: string
       black: string

@@ -73,12 +73,11 @@ try {
   const gem = stats.byProvider.find((p) => p.providerId === 'gemini')
   ok(gem !== undefined && gem.games >= 2, `stats gemini games: ${gem?.games}`)
   ok(stats.totals.finished >= 1, `stats finished: ${stats.totals.finished}`)
-
-  // limpieza (deja la BD como estaba)
+} finally {
+  // limpieza SIEMPRE, también si una verificación lanzó (deja la BD como estaba)
   for (const id of created) {
     await store.sql`delete from games where id = ${id}`
   }
   console.log('🧹 Partidas de prueba eliminadas.')
-} finally {
   await store.close()
 }
