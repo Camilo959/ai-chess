@@ -84,5 +84,7 @@ export function toState(record: GameRecord, game: Chess): GameState {
     isStalemate: game.isStalemate(),
     legalMoves: game.moves(),
     moveHistory: [...record.moves],
+    whiteProviderId: record.whiteProviderId,
+    blackProviderId: record.blackProviderId,
   }
 }

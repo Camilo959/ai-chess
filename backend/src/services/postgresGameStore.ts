@@ -23,7 +23,7 @@ export class PostgresGameStore implements GameStore {
 
   constructor(connectionString: string) {
     // max pequeño: proyecto personal, pooler de Supabase.
-    this.sql = postgres(connectionString, { max: 5, idle_timeout: 20 })
+    this.sql = postgres(connectionString, { max: 5, idle_timeout: 20, prepare: false }) // prepare:false → compatible con el pooler de Supabase (6543)
   }
 
   /** Serializa a jsonb aceptando tipos de interfaz (sin firma de índice). */

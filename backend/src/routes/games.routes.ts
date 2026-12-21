@@ -9,7 +9,8 @@ import {
   getGameView,
 } from '../services/gameService.js'
 import type { GameStore } from '../services/gameStore.js'
-import type { GameStatus } from '../types.js'
+import type { GameState, GameStatus } from '../types.js'
+import type { GamePublisher } from '../realtime/gameHub.js'
 
 const moveBodySchema = {
   type: 'object',
@@ -76,8 +77,14 @@ export function buildGameRoutes(
   store: GameStore,
   aiRegistry: Map<string, ChessAIProvider>,
   orchestrator: Orchestrator,
+  publisher: GamePublisher,
 ): FastifyPluginAsync {
   return async (app) => {
+    /** Difunde a los espectadores sin bloquear ni romper la respuesta HTTP. */
+    const broadcast = (id: string, state: GameState) => {
+      publisher.publish(id, state).catch((err) => app.log.warn(`[live] publish failed game=${id}: ${err}`))
+    }
+
     app.post('/games', async (_request, reply) => {
       const record = await store.create()
       const game = new Chess()
@@ -102,6 +109,7 @@ export function buildGameRoutes(
         try {
           const state = await applyMoveToGame(store, id, request.body.move)
           if (!state) return gameNotFound(reply, id)
+          broadcast(id, state)
           return reply.send(state)
         } catch (error) {
           if (error instanceof IllegalMoveError) {
@@ -172,6 +180,7 @@ export function buildGameRoutes(
         try {
           const state = await applyMoveToGame(store, request.params.id, result.move)
           if (!state) return gameNotFound(reply, request.params.id)
+          broadcast(request.params.id, state)
           return reply.send(state)
         } catch (error) {
           if (error instanceof IllegalMoveError) {

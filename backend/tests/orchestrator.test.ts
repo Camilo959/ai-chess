@@ -4,7 +4,7 @@ import { buildApp } from '../src/app.js'
 import { createOrchestrator } from '../src/ai/orchestrator.js'
 import { AIProviderError, type ChessAIProvider, type ChessAIMoveInput } from '../src/ai/provider.js'
 import { InMemoryGameStore } from '../src/services/gameStore.js'
-import type { GamePublisher } from '../src/realtime/portalPublisher.js'
+import type { GamePublisher } from '../src/realtime/gameHub.js'
 import type { GameState } from '../src/types.js'
 
 // ---------------------------------------------------------------------------
@@ -46,7 +46,7 @@ function fakePublisher(fail = false): RecordedPublisher {
   return {
     published,
     async publish(gameId, state) {
-      if (fail) throw new Error('portal is down')
+      if (fail) throw new Error('publisher is down')
       published.push({ gameId, state })
     },
   }

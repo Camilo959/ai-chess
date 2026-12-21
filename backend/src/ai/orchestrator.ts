@@ -7,7 +7,7 @@ import {
 import { IllegalMoveError } from '../chess/gameState.js'
 import type { GameStore } from '../services/gameStore.js'
 import type { GameState, GameOutcome } from '../types.js'
-import type { GamePublisher } from '../realtime/portalPublisher.js'
+import type { GamePublisher } from '../realtime/gameHub.js'
 
 /** Salvaguardas y ritmo del loop. Los defaults son de producto: observable. */
 export interface LoopOptions {
@@ -69,8 +69,8 @@ const consoleLogger: Logger = console
 
 /**
  * Loop autónomo IA-vs-IA: alterna turnos pidiendo jugadas a los proveedores,
- * aplica TODO por el árbitro (gameService) y publica el resultado al canal de
- * Portal como best-effort — un fallo de publish nunca detiene la partida.
+ * aplica TODO por el árbitro (gameService) y publica el resultado a los
+ * espectadores (WebSocket) como best-effort — un fallo de publish nunca detiene la partida.
  */
 export function createOrchestrator(deps: {
   store: GameStore

@@ -42,6 +42,9 @@ export interface GameState {
   legalMoves: string[]
   /** Historial completo de la partida en SAN, en orden. */
   moveHistory: string[]
+  /** Providers de IA que juegan cada bando (si la partida es IA-vs-IA). */
+  whiteProviderId?: string
+  blackProviderId?: string
 }
 
 /**

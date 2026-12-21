@@ -1,6 +1,6 @@
 import { buildApp } from './app.js'
 
-// Claves de proveedores/Portal desde backend/.env (ver .env.example).
+// Claves de proveedores y DATABASE_URL desde backend/.env (ver .env.example).
 try {
   process.loadEnvFile()
 } catch {

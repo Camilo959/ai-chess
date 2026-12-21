@@ -23,12 +23,13 @@ export const providerConfigs: OpenAICompatibleConfig[] = [
   },
   {
     id: 'groq',
-    displayName: 'Groq · Llama 3.3 70B',
+    displayName: 'Groq · GPT-OSS 120B',
     baseURL: 'https://api.groq.com/openai/v1',
     apiKeyEnvVar: 'GROQ_API_KEY',
-    // llama-3.1-8b-instant aparece en /models pero Groq responde 401 engañoso
-    // al inferir con él; 3.3-70b verificado funcionando (y juega mejor).
-    model: 'llama-3.3-70b-versatile',
+    // Groq retiró llama-3.3-70b-versatile (404 model_not_found, dic-2026).
+    // gpt-oss-120b: function calling y razonamiento. Ver modelos vivos con
+    // GET https://api.groq.com/openai/v1/models.
+    model: 'openai/gpt-oss-120b',
     supportsFunctionCalling: true,
     // Timeout ampliado para dar margen a respuestas con thinking y variaciones
     // de latencia de la API.
