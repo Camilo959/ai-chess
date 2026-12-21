@@ -11,6 +11,7 @@ import {
 import type { GameStore } from '../services/gameStore.js'
 import type { GameState, GameStatus } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
+import type { RouteLimit, RouteLimits } from '../rateLimits.js'
 
 const moveBodySchema = {
   type: 'object',
@@ -78,14 +79,18 @@ export function buildGameRoutes(
   aiRegistry: Map<string, ChessAIProvider>,
   orchestrator: Orchestrator,
   publisher: GamePublisher,
+  limits: RouteLimits | false = false,
 ): FastifyPluginAsync {
+  /** Config de rate-limit por ruta (vacía si los límites están desactivados). */
+  const limited = (pick: (l: RouteLimits) => RouteLimit) => ({ rateLimit: limits ? pick(limits) : (false as const) })
+
   return async (app) => {
     /** Difunde a los espectadores sin bloquear ni romper la respuesta HTTP. */
     const broadcast = (id: string, state: GameState) => {
       publisher.publish(id, state).catch((err) => app.log.warn(`[live] publish failed game=${id}: ${err}`))
     }
 
-    app.post('/games', async (_request, reply) => {
+    app.post('/games', { config: limited((l) => l.createGame) }, async (_request, reply) => {
       const record = await store.create()
       const game = new Chess()
       return reply.code(201).send(toState(record, game))
@@ -93,7 +98,7 @@ export function buildGameRoutes(
 
     app.post<{ Params: { id: string }; Body: { move: string } }>(
       '/games/:id/move',
-      { schema: { body: moveBodySchema } },
+      { schema: { body: moveBodySchema }, config: limited((l) => l.move) },
       async (request, reply) => {
         const { id } = request.params
         if (!(await store.get(id))) return gameNotFound(reply, id)
@@ -129,7 +134,7 @@ export function buildGameRoutes(
      */
     app.post<{ Params: { id: string }; Body: { providerId: string } }>(
       '/games/:id/ai-move',
-      { schema: { body: aiMoveBodySchema } },
+      { schema: { body: aiMoveBodySchema }, config: limited((l) => l.aiMove) },
       async (request, reply) => {
         const { providerId } = request.body
         const provider = aiRegistry.get(providerId)
@@ -200,7 +205,7 @@ export function buildGameRoutes(
     /** Arranca el loop IA-vs-IA asíncrono (202: el estado avanza por canal/polling). */
     app.post<{ Params: { id: string }; Body: { whiteProviderId: string; blackProviderId: string } }>(
       '/games/:id/start-ai-loop',
-      { schema: { body: startLoopBodySchema } },
+      { schema: { body: startLoopBodySchema }, config: limited((l) => l.startAILoop) },
       async (request, reply) => {
         const result = await orchestrator.start(request.params.id, request.body)
         if (!result.ok) {

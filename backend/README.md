@@ -127,6 +127,28 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
   `AI_LOOP_MAX_MOVES` (150), `AI_LOOP_MAX_DURATION_MS` (1800000),
   `AI_LOOP_MAX_ATTEMPTS` (3).
 
+## Límites y robustez (Etapa 7)
+
+Pensados para exponer el backend en público sin que nadie agote las cuotas
+de API de los modelos.
+
+| Protección | Respuesta | Variable (default) |
+|---|---|---|
+| Loops IA simultáneos en el servidor | 429 `TOO_MANY_AI_LOOPS` | `AI_LOOP_MAX_CONCURRENT` (3) |
+| `POST /start-ai-loop` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
+| `POST /ai-move` por IP | 429 `RATE_LIMITED` | `RATE_AI_MOVES_PER_MINUTE` (10/min) |
+| `POST /games` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
+| `POST /move` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
+
+- El cupo de loops se reserva antes de cualquier `await`: dos arranques
+  simultáneos no pueden superarlo.
+- **Apagado ordenado** (SIGINT/SIGTERM): cada loop vivo queda `ABORTED`
+  ("server shutting down") antes de salir.
+- **Huérfanas al arrancar**: las partidas IA que quedaron en curso por un
+  proceso anterior (caída, kill) se marcan `ABORTED` ("server restarted").
+- Detrás de un proxy, `TRUST_PROXY=true` para que el límite use la IP real
+  (`X-Forwarded-For`).
+
 ## Tiempo real: WebSocket (Etapa 6)
 
 `GET /games/:id/live` (upgrade a WebSocket, `ws://` o `wss://`). Solo

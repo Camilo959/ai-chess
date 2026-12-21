@@ -1,5 +1,7 @@
 import postgres, { type Sql } from 'postgres'
 import { randomUUID } from 'node:crypto'
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 import type { GameStore } from './gameStore.js'
 import { clampLimit } from './gameStore.js'
 import type {
@@ -45,6 +47,9 @@ export class PostgresGameStore implements GameStore {
   }
 
   async get(id: string): Promise<GameRecord | undefined> {
+    // La columna es uuid: un id con otro formato haría fallar la query (500);
+    // no puede existir, así que es un simple "no encontrada" (404).
+    if (!UUID_RE.test(id)) return undefined
     const rows = (await this.sql`select * from games where id = ${id}`) as unknown as GameRow[]
     return rows[0] ? rowToRecord(rows[0]) : undefined
   }

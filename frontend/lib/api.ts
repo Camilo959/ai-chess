@@ -118,10 +118,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   const body = await res.json().catch(() => undefined);
   if (!res.ok) {
-    throw new ApiError(body?.message ?? `Error HTTP ${res.status}`, res.status, body?.error);
+    const friendly = body?.error ? FRIENDLY_ERRORS[body.error as string] : undefined;
+    throw new ApiError(friendly ?? body?.message ?? `Error HTTP ${res.status}`, res.status, body?.error);
   }
   return body as T;
 }
+
+/** Errores de límites (Etapa 7) con texto para el usuario en vez del mensaje técnico. */
+const FRIENDLY_ERRORS: Record<string, string> = {
+  TOO_MANY_AI_LOOPS:
+    "Ya hay demasiadas partidas IA en curso en el servidor. Espera a que termine alguna o mira una en vivo desde el historial.",
+  RATE_LIMITED: "Has hecho demasiadas solicitudes seguidas. Espera un poco y vuelve a intentarlo.",
+};
 
 export function createGame(): Promise<GameState> {
   return request<GameState>("/games", { method: "POST" });

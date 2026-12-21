@@ -19,6 +19,8 @@ export interface LoopOptions {
   maxDurationMs: number
   /** Intentos totales por jugada antes de declarar FORFEIT. */
   maxAttempts: number
+  /** Loops IA simultáneos en todo el servidor (protege las cuotas de API). */
+  maxConcurrent: number
 }
 
 export const DEFAULT_LOOP_OPTIONS: LoopOptions = {
@@ -26,6 +28,7 @@ export const DEFAULT_LOOP_OPTIONS: LoopOptions = {
   maxMoves: 150,
   maxDurationMs: 30 * 60 * 1000,
   maxAttempts: 3,
+  maxConcurrent: 3,
 }
 
 function loopOptionsFromEnv(overrides?: Partial<LoopOptions>): LoopOptions {
@@ -40,6 +43,7 @@ function loopOptionsFromEnv(overrides?: Partial<LoopOptions>): LoopOptions {
     maxMoves: env('AI_LOOP_MAX_MOVES', DEFAULT_LOOP_OPTIONS.maxMoves),
     maxDurationMs: env('AI_LOOP_MAX_DURATION_MS', DEFAULT_LOOP_OPTIONS.maxDurationMs),
     maxAttempts: env('AI_LOOP_MAX_ATTEMPTS', DEFAULT_LOOP_OPTIONS.maxAttempts),
+    maxConcurrent: env('AI_LOOP_MAX_CONCURRENT', DEFAULT_LOOP_OPTIONS.maxConcurrent),
     ...overrides,
   }
 }
@@ -61,8 +65,11 @@ interface Logger {
 
 interface RunningLoop {
   abort: AbortController
-  stoppedManually: boolean
+  /** Motivo del corte (manual, apagado...). undefined si nadie lo detuvo. */
+  stopReason?: string
   startedAt: number
+  /** Promesa del loop en curso (para esperar su cierre en el apagado). */
+  done?: Promise<void>
 }
 
 const consoleLogger: Logger = console
@@ -123,30 +130,79 @@ export function createOrchestrator(deps: {
       }
     }
 
-    // La partida queda etiquetada con sus providers (para historial/stats).
-    record.whiteProviderId = white.id
-    record.blackProviderId = black.id
-    await store.save(record)
+    if (running.size >= options.maxConcurrent) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'TOO_MANY_AI_LOOPS',
+        message: `The server is already running ${running.size} AI games (max ${options.maxConcurrent}). Try again when one finishes.`,
+      }
+    }
 
-    const loop: RunningLoop = { abort: new AbortController(), stoppedManually: false, startedAt: Date.now() }
+    // Reserva el cupo ANTES de cualquier await: dos starts simultáneos no
+    // pueden superar maxConcurrent ni arrancar dos loops sobre la misma partida.
+    const loop: RunningLoop = { abort: new AbortController(), startedAt: Date.now() }
     running.set(gameId, loop)
+
+    try {
+      // La partida queda etiquetada con sus providers (para historial/stats).
+      record.whiteProviderId = white.id
+      record.blackProviderId = black.id
+      await store.save(record)
+    } catch (err) {
+      running.delete(gameId)
+      throw err
+    }
+
     log.info(`[ai-loop] start game=${gameId} white=${white.id} black=${black.id}`)
 
     // Fire-and-forget: el loop nunca lanza hacia afuera.
-    void runLoop(gameId, white, black, loop).catch((err) => {
+    loop.done = runLoop(gameId, white, black, loop).catch((err) => {
       log.error(`[ai-loop] unexpected error game=${gameId}: ${err instanceof Error ? err.stack : String(err)}`)
     })
 
     return { ok: true }
   }
 
-  /** Corte manual de emergencia. true si había un loop en curso. */
-  function stop(gameId: string): boolean {
+  /** Corte de un loop en curso (ABORTED con `reason`). true si había uno. */
+  function stop(gameId: string, reason = 'stopped manually'): boolean {
     const loop = running.get(gameId)
     if (!loop) return false
-    loop.stoppedManually = true
+    loop.stopReason = reason
     loop.abort.abort()
     return true
+  }
+
+  /** Apagado ordenado: corta todos los loops y espera a que registren su ABORTED. */
+  async function stopAll(reason = 'server shutting down'): Promise<void> {
+    const pending = [...running.entries()].map(([gameId, loop]) => {
+      stop(gameId, reason)
+      return loop.done
+    })
+    await Promise.allSettled(pending)
+  }
+
+  /**
+   * Al arrancar el servidor ningún loop está vivo: toda partida IA que quedó
+   * en curso (ACTIVE/CHECK con providers) es huérfana de un proceso anterior
+   * → ABORTED. Devuelve cuántas cerró.
+   */
+  async function recoverOrphans(): Promise<number> {
+    const orphans: string[] = []
+    for (const status of ['ACTIVE', 'CHECK'] as const) {
+      for (let offset = 0; ; offset += 100) {
+        const page = await store.list({ status, limit: 100, offset })
+        for (const g of page.games) {
+          if (g.whiteProviderId && g.blackProviderId && !running.has(g.id)) orphans.push(g.id)
+        }
+        if (offset + 100 >= page.total) break
+      }
+    }
+    for (const id of orphans) {
+      await setGameOutcome(store, id, { kind: 'ABORTED', reason: 'server restarted', at: new Date().toISOString() })
+    }
+    if (orphans.length) log.warn(`[ai-loop] ${orphans.length} orphan AI game(s) marked ABORTED after restart`)
+    return orphans.length
   }
 
   async function runLoop(gameId: string, white: ChessAIProvider, black: ChessAIProvider, loop: RunningLoop): Promise<void> {
@@ -206,11 +262,11 @@ export function createOrchestrator(deps: {
         await sleep(options.delayMs, loop.abort.signal)
       }
 
-      // Stop manual con la partida aún activa → desenlace administrativo visible.
-      if (loop.stoppedManually) {
+      // Corte (manual o apagado) con la partida aún activa → desenlace administrativo visible.
+      if (loop.stopReason) {
         const view = await getGameView(store, gameId)
         if (view && !view.record.outcome && !view.game.isGameOver()) {
-          await finishWith(gameId, { kind: 'ABORTED', reason: 'stopped manually' })
+          await finishWith(gameId, { kind: 'ABORTED', reason: loop.stopReason })
         }
       }
     } finally {
@@ -290,7 +346,7 @@ export function createOrchestrator(deps: {
     }
   }
 
-  return { start, stop, isRunning, options }
+  return { start, stop, stopAll, recoverOrphans, isRunning, options }
 }
 
 export type Orchestrator = ReturnType<typeof createOrchestrator>

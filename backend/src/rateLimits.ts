@@ -1,0 +1,27 @@
+/**
+ * Límites por IP de las rutas que crean estado o gastan cuota de IA (Etapa 7).
+ * Configurables por entorno; los defaults bastan para jugar con normalidad y
+ * cortan el abuso de un único cliente.
+ */
+export interface RouteLimit {
+  max: number
+  timeWindow: string
+}
+
+function envInt(name: string, fallback: number): number {
+  const n = Number(process.env[name])
+  return Number.isInteger(n) && n > 0 ? n : fallback
+}
+
+export function routeLimits() {
+  return {
+    /** Lanzar partidas IA: lo más caro (decenas de llamadas a la API por partida). */
+    startAILoop: { max: envInt('RATE_AI_LOOPS_PER_HOUR', 10), timeWindow: '1 hour' },
+    /** Una jugada IA suelta: una llamada a la API. */
+    aiMove: { max: envInt('RATE_AI_MOVES_PER_MINUTE', 10), timeWindow: '1 minute' },
+    createGame: { max: envInt('RATE_GAMES_PER_MINUTE', 30), timeWindow: '1 minute' },
+    move: { max: envInt('RATE_MOVES_PER_MINUTE', 120), timeWindow: '1 minute' },
+  } satisfies Record<string, RouteLimit>
+}
+
+export type RouteLimits = ReturnType<typeof routeLimits>

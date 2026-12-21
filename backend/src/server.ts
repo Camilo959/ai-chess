@@ -10,7 +10,25 @@ try {
 const port = Number(process.env.PORT ?? 3000)
 const host = process.env.HOST ?? '0.0.0.0'
 
-const app = buildApp({ logger: true })
+const app = buildApp({ logger: true, recoverOrphans: true })
+
+// Apagado ordenado (deploys, Ctrl+C): los loops IA vivos quedan ABORTED en BD
+// en vez de huérfanos. Un segundo aviso fuerza la salida.
+let closing = false
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    if (closing) process.exit(1)
+    closing = true
+    app.log.info(`${signal} received: closing`)
+    app.close().then(
+      () => process.exit(0),
+      (err) => {
+        app.log.error(err)
+        process.exit(1)
+      },
+    )
+  })
+}
 
 try {
   await app.listen({ port, host })

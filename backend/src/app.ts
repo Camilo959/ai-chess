@@ -1,4 +1,5 @@
 import cors from '@fastify/cors'
+import rateLimit from '@fastify/rate-limit'
 import websocket from '@fastify/websocket'
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify'
 import { buildAIRegistry } from './ai/registry.js'
@@ -9,6 +10,7 @@ import { InMemoryGameStore, type GameStore } from './services/gameStore.js'
 import { PostgresGameStore } from './services/postgresGameStore.js'
 import { GameHub } from './realtime/gameHub.js'
 import { buildLiveRoutes } from './routes/live.routes.js'
+import { routeLimits, type RouteLimits } from './rateLimits.js'
 
 /** Postgres (Supabase) con DATABASE_URL; memoria si falta — degradación elegante. */
 function createStore(): GameStore {
@@ -29,11 +31,28 @@ export interface BuildAppOptions {
   logger?: boolean
   /** Origen permitido en CORS: cadena, lista o true para reflejar cualquiera. */
   corsOrigin?: string | string[] | boolean
+  /** Límites por IP; false los desactiva (tests). Por defecto, desde el entorno. */
+  rateLimits?: RouteLimits | false
+  /** Al estar listo, marca ABORTED las partidas IA huérfanas de un proceso anterior. */
+  recoverOrphans?: boolean
+}
+
+/**
+ * Detrás de un proxy (Railway/Render/Fly) la IP real llega en X-Forwarded-For:
+ * TRUST_PROXY=true (o nº de saltos) para que el rate-limit vea al cliente.
+ */
+function trustProxyFromEnv(): boolean | number {
+  const raw = process.env.TRUST_PROXY?.trim()
+  if (!raw) return false
+  if (raw === 'true') return true
+  const n = Number(raw)
+  return Number.isInteger(n) && n > 0 ? n : false
 }
 
 /** Construye la aplicación Fastify sin abrir puerto (testeable con app.inject). */
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
-  const app = Fastify({ logger: options.logger ?? false })
+  const app = Fastify({ logger: options.logger ?? false, trustProxy: trustProxyFromEnv() })
+  const limits = options.rateLimits === undefined ? routeLimits() : options.rateLimits
   const store = options.store ?? createStore()
   const aiRegistry = options.aiRegistry ?? buildAIRegistry()
   const hub = options.hub ?? new GameHub()
@@ -42,7 +61,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     createOrchestrator({ store, registry: aiRegistry, publisher: hub, log: app.log })
 
   hub.startHeartbeat()
-  app.addHook('onClose', async () => hub.stopHeartbeat())
+  app.addHook('onClose', async () => {
+    hub.stopHeartbeat()
+    // Cada loop vivo registra su ABORTED antes de que el proceso termine.
+    await orchestrator.stopAll('server shutting down')
+  })
+
+  if (options.recoverOrphans) {
+    app.addHook('onReady', async () => {
+      await orchestrator.recoverOrphans()
+    })
+  }
 
   // CORS para el frontend (http://localhost:3001 en dev, configurable al desplegar).
   // Sin await: inject()/listen() esperan la cola de plugins internamente.
@@ -52,8 +81,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.get('/health', async () => ({ status: 'ok' }))
 
+  // Solo las rutas con config.rateLimit se limitan (global: false).
+  app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: (_request, context) => ({
+      statusCode: 429,
+      error: 'RATE_LIMITED',
+      message: `Too many requests (limit ${context.max}); retry in ${context.after}.`,
+    }),
+  })
   app.register(websocket)
-  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub))
+  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, limits))
   app.register(buildLiveRoutes(store, hub, orchestrator))
 
   app.setErrorHandler((error: FastifyError, _request, reply) => {
@@ -63,6 +101,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         error: 'INVALID_REQUEST',
         message: error.message,
       })
+    }
+
+    // Rate-limit (lanzado por @fastify/rate-limit con el cuerpo de errorResponseBuilder).
+    if (error.statusCode === 429) {
+      return reply.code(429).send({ error: 'RATE_LIMITED', message: error.message })
+    }
+
+    // Otros errores de cliente de Fastify (415 media type, 413 body grande,
+    // JSON malformado...) conservan su código en vez de volverse un 500.
+    if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
+      return reply.code(error.statusCode).send({ error: 'INVALID_REQUEST', message: error.message })
     }
 
     app.log.error(error)

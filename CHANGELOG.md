@@ -7,6 +7,36 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 7] — 2026-12-21
+
+Robustez antes de publicar: nadie puede agotar las cuotas de API ni dejar
+partidas colgadas.
+
+### Añadido
+
+- Tope global de loops IA simultáneos (`AI_LOOP_MAX_CONCURRENT`, 3) → 429
+  `TOO_MANY_AI_LOOPS`. El cupo se reserva antes de cualquier `await`.
+- Rate-limit por IP (`@fastify/rate-limit`, solo en rutas que crean estado o
+  gastan cuota) → 429 `RATE_LIMITED`. Límites configurables por entorno;
+  `TRUST_PROXY` para la IP real detrás de un proxy.
+- Apagado ordenado: SIGINT/SIGTERM cortan los loops y registran `ABORTED`
+  ("server shutting down").
+- Recuperación al arrancar: partidas IA huérfanas → `ABORTED` ("server restarted").
+- Frontend: mensajes en español para ambos 429.
+- Tests: 65 en total (7 nuevos: cupo, carrera de arranques, liberación del
+  cupo, apagado, huérfanas, rate-limit, 415).
+
+### Corregido
+
+- Errores de cliente de Fastify (415, 413, JSON malformado) devolvían 500;
+  ahora conservan su código.
+- Con Postgres, un id que no es UUID devolvía 500; ahora 404.
+
+### Verificación real (Supabase)
+
+- Loop Gemini vs Groq en curso → kill forzado del proceso → al reiniciar, la
+  partida queda `ABORTED` ("server restarted").
+
 ## [Etapa 6] — 2026-12-21
 
 Lanzador en la home y tiempo real propio por WebSocket: Portal (useportal.co)
@@ -293,9 +323,6 @@ Núcleo del backend: motor de ajedrez arbitrado, sin IA ni tiempo real.
 
 ## Pendiente / próximas etapas (roadmap reordenado en la Etapa 6)
 
-- **Etapa 7 — Robustez para lo público**: límite de partidas IA simultáneas y
-  rate-limit por IP (sin esto, cualquiera gasta las cuotas de API); cerrar
-  loops huérfanos al reiniciar.
 - **Etapa 8 — Deploy MVP** (Vercel + Railway/Render con 1 instancia +
   Supabase). Se adelanta para validar pronto el WebSocket en producción.
 - **Etapa 9 — Replay paso a paso + exportar PGN** (consume los razonamientos
