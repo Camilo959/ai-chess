@@ -39,14 +39,20 @@ export interface BuildAppOptions {
 
 /**
  * Detrás de un proxy (Railway/Render/Fly) la IP real llega en X-Forwarded-For:
- * TRUST_PROXY=true (o nº de saltos) para que el rate-limit vea al cliente.
+ * TRUST_PROXY=<IP/CIDR del proxy, separadas por comas> para que el rate-limit
+ * vea al cliente. "true" confía en cualquiera: solo si el backend no es
+ * accesible sin pasar por el proxy.
  */
-function trustProxyFromEnv(): boolean | number {
+function trustProxyFromEnv(): boolean | string {
   const raw = process.env.TRUST_PROXY?.trim()
-  if (!raw) return false
+  if (!raw || raw === 'false') return false
   if (raw === 'true') return true
-  const n = Number(raw)
-  return Number.isInteger(n) && n > 0 ? n : false
+  // Fastify ya no confía en un nº de saltos (era falsificable) y "1" se leería
+  // como una IP: mejor fallar al arrancar que limitar a todos como un cliente.
+  if (/^\d+$/.test(raw)) {
+    throw new Error(`TRUST_PROXY="${raw}" is not supported: use "true" or the proxy IP/CIDR list.`)
+  }
+  return raw
 }
 
 /** Construye la aplicación Fastify sin abrir puerto (testeable con app.inject). */

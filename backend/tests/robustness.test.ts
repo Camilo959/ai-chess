@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { createOrchestrator } from '../src/ai/orchestrator.js'
 import type { ChessAIProvider } from '../src/ai/provider.js'
@@ -15,6 +15,7 @@ const hanging = (id: string): ChessAIProvider => ({
 let app: FastifyInstance | undefined
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await app?.close()
   app = undefined
 })
@@ -142,5 +143,31 @@ describe('rate-limit por IP', () => {
     expect(res.json().error).toBe('RATE_LIMITED')
     // Las rutas sin límite siguen respondiendo.
     expect((await app.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200)
+  })
+})
+
+describe('TRUST_PROXY', () => {
+  /** IP que ve el backend cuando 127.0.0.1 (inject) reenvía a 203.0.113.7. */
+  async function seenIp(value: string) {
+    vi.stubEnv('TRUST_PROXY', value)
+    const { app } = setup()
+    app.get('/ip', async (request) => ({ ip: request.ip }))
+    const res = await app.inject({ url: '/ip', headers: { 'x-forwarded-for': '203.0.113.7' } })
+    return res.json().ip
+  }
+
+  it.each([
+    ['', '127.0.0.1'],
+    ['false', '127.0.0.1'],
+    ['true', '203.0.113.7'],
+    ['127.0.0.1', '203.0.113.7'],
+    ['10.0.0.0/8', '127.0.0.1'],
+  ])('con "%s" la IP del cliente es %s', async (value, expected) => {
+    expect(await seenIp(value)).toBe(expected)
+  })
+
+  it('rechaza un número de saltos con un error claro', () => {
+    vi.stubEnv('TRUST_PROXY', '1')
+    expect(() => setup()).toThrow(/TRUST_PROXY/)
   })
 })
