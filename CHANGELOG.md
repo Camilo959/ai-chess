@@ -7,6 +7,23 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Mantenimiento] — 2026-12-21
+
+### Seguridad
+
+- Dependencias con avisos de seguridad actualizadas en backend y frontend
+  (`next` 16.3.1 → 16.5.3, `fastify`, `fast-uri`, `sharp`, `source-map-js`,
+  `semver`).
+- `TRUST_PROXY` acepta `true` o una lista de IP/CIDR. El número de saltos deja
+  de admitirse: Fastify lo retiró porque permitía falsificar la IP. 71 tests
+  (6 nuevos).
+
+### Documentación
+
+- READMEs al día: sin Portal, con WebSocket, persistencia, historial y cómo
+  abrir la app desde otro dispositivo de la red.
+- Roadmap: el deploy pasa al final; la siguiente etapa es Replay + PGN.
+
 ## [Etapa 7] — 2026-12-21
 
 Robustez antes de publicar: nadie puede agotar las cuotas de API ni dejar
@@ -94,7 +111,7 @@ head-to-head) son queries naturales; 500MB gratis; auth gratis para la Etapa 7.
 - `GameRecord` ampliado: `whiteProviderId`/`blackProviderId` (los fija
   `start-ai-loop`), `lastStatus`, `winner`, `finishedAt` y
   `moveReasonings` — **el razonamiento de cada jugada de IA ahora se
-  persiste** (antes se descartaba; alimentará el replay de la Etapa 9).
+  persiste** (antes se descartaba; alimentará el replay de la Etapa 8).
   `gameService` fija winner/finishedAt en mates, tablas y desenlaces.
 - Endpoints: `GET /games` (historial paginado con filtros), `GET /stats`,
   `GET /ai-providers`. Scripts: `scripts/migrate-db.ts` (aplica schema) y
@@ -321,15 +338,15 @@ Núcleo del backend: motor de ajedrez arbitrado, sin IA ni tiempo real.
   inmutabilidad ante ilegales, store en memoria.
 - `README.md` del backend con endpoints, errores y decisiones de diseño.
 
-## Pendiente / próximas etapas (roadmap reordenado en la Etapa 6)
+## Pendiente / próximas etapas (roadmap reordenado tras la Etapa 7)
 
-- **Etapa 8 — Deploy MVP** (Vercel + Railway/Render con 1 instancia +
-  Supabase). Se adelanta para validar pronto el WebSocket en producción.
-- **Etapa 9 — Replay paso a paso + exportar PGN** (consume los razonamientos
+- **Etapa 8 — Replay paso a paso + exportar PGN** (consume los razonamientos
   persistidos en la 5).
-- **Etapa 10 — Login** (Supabase Auth); partidas asociadas a usuario.
-- **Etapa 11 — API keys por usuario (BYO)**: cifradas en BD, usadas solo por
-  el backend. Requiere la 10.
-- **Etapa 12 — Torneos y ELO**.
+- **Etapa 9 — Login** (Supabase Auth); partidas asociadas a usuario.
+- **Etapa 10 — API keys por usuario (BYO)**: cifradas en BD, usadas solo por
+  el backend. Requiere la 9.
+- **Etapa 11 — Torneos y ELO**.
+- **Etapa 12 — Deploy** (Vercel + Railway/Render con 1 instancia + Supabase).
+  Antes: que no cualquiera con el enlace pueda detener una partida IA.
 - Ideas: chat/presencia de espectadores (sobre el mismo WebSocket), análisis
   post-partida, humano-vs-IA, aperturas ECO.

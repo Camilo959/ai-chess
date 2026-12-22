@@ -1,10 +1,11 @@
-# AI Chess — Backend (Etapa 1)
+# AI Chess — Backend
 
 API REST que actúa como **árbitro de ajedrez**: mantiene el estado de partidas
 con [chess.js](https://github.com/jhlywa/chess.js) y **nunca confía en que el
 cliente genere jugadas legales** — toda jugada pasa por la validación del motor.
 
-Esta etapa no incluye ni IAs, ni tiempo real, ni frontend. Solo el núcleo del motor.
+Además orquesta partidas entre modelos de IA, las difunde en vivo por WebSocket
+y las guarda en Postgres.
 
 ## Requisitos
 
@@ -30,8 +31,9 @@ Otros scripts:
 | `npm run test:watch` | Tests en modo watch                             |
 | `npm run typecheck` | Verifica tipos sin emitir archivos                |
 
-Variables de entorno (opcionales): `PORT` (por defecto `3000`) y `HOST`
-(por defecto `0.0.0.0`).
+Variables de entorno: `PORT` (por defecto `3000`), `HOST` (`0.0.0.0`) y
+`CORS_ORIGIN` (`http://localhost:3001`). Para jugar con IAs hacen falta sus API
+keys y, para guardar las partidas, `DATABASE_URL`: copia `.env.example` a `.env`.
 
 ## Endpoints
 
@@ -146,8 +148,10 @@ de API de los modelos.
   ("server shutting down") antes de salir.
 - **Huérfanas al arrancar**: las partidas IA que quedaron en curso por un
   proceso anterior (caída, kill) se marcan `ABORTED` ("server restarted").
-- Detrás de un proxy, `TRUST_PROXY=true` para que el límite use la IP real
-  (`X-Forwarded-For`).
+- Detrás de un proxy, `TRUST_PROXY` con su IP o CIDR (varias, separadas por
+  comas) para que el límite use la IP real (`X-Forwarded-For`). `true` confía
+  en cualquiera: solo si no se puede llegar al backend sin pasar por el proxy.
+  Un número de saltos no se admite.
 
 ## Tiempo real: WebSocket (Etapa 6)
 
@@ -229,7 +233,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 49 tests):
+Cobertura (Vitest, 71 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -250,6 +254,9 @@ Cobertura (Vitest, 49 tests):
   (y bloqueo de jugadas posteriores), parada por jaque mate, topes de
   jugadas/tiempo, publish best-effort ante publisher caído, stop manual con
   provider colgado, 409s de los endpoints y `aiLoopRunning`.
+- `tests/live.test.ts` — hub y ruta WebSocket.
+- `tests/robustness.test.ts` — límites, apagado ordenado, partidas huérfanas y
+  errores de cliente.
 
 Los tests usan `app.inject()` de Fastify: peticiones HTTP simuladas sin abrir
 puertos, cada suite con su app y su store aislados.
@@ -261,11 +268,13 @@ backend/
 ├── src/
 │   ├── server.ts              # entry point: carga .env y escucha en el puerto
 │   ├── app.ts                 # construye la app Fastify (testeable con inject)
+│   ├── rateLimits.ts          # límites por IP, configurables por entorno
 │   ├── routes/
-│   │   └── games.routes.ts    # POST /games · /move · /ai-move · /start-ai-loop ·
-│   │                          #   /stop-ai-loop · GET /games/:id
+│   │   ├── games.routes.ts    # partidas, loop IA, historial, stats y providers
+│   │   └── live.routes.ts     # GET /games/:id/live (WebSocket)
 │   ├── services/
 │   │   ├── gameStore.ts       # interfaz GameStore + InMemoryGameStore
+│   │   ├── postgresGameStore.ts # GameStore sobre Postgres/Supabase
 │   │   └── gameService.ts     # aplicar jugada y desenlaces (servicio interno)
 │   ├── ai/
 │   │   ├── provider.ts        # ChessAIProvider + AIProviderError tipado
@@ -275,13 +284,15 @@ backend/
 │   │   └── orchestrator.ts    # loop IA-vs-IA: turnos, reintentos, salvaguardas
 │   ├── realtime/
 │   │   └── gameHub.ts         # GamePublisher + hub WebSocket por partida
-│   ├── routes/
-│   │   └── live.routes.ts     # GET /games/:id/live (WebSocket)
 │   ├── chess/
 │   │   └── gameState.ts       # wrapper de chess.js: SAN/UCI, snapshot, estado
 │   └── types.ts               # tipos compartidos (GameState, GameRecord, ...)
+├── sql/
+│   └── schema.sql             # tabla games + índices
 ├── scripts/
-│   └── test-ai-move.ts        # manual: una llamada real por proveedor
+│   ├── migrate-db.ts          # aplica el esquema
+│   ├── test-ai-move.ts        # manual: una llamada real por proveedor
+│   └── test-db.ts             # integración contra la BD real
 └── tests/
 ```
 
@@ -292,19 +303,12 @@ backend/
   el motor), soporte TypeScript de primera clase y manejo de errores más limpio.
 - **Vitest** sobre Jest: soporte nativo de TypeScript y ESM sin configuración
   (chess.js es ESM) y modo watch mucho más rápido.
-- **`GameStore` es una interfaz** (`create` / `get` / `save`) con la
-  implementación en memoria como una más de las posibles. Cuando llegue la
-  persistencia real (Redis, SQLite...) se implementa la interfaz y las rutas
-  no cambian.
+- **`GameStore` es una interfaz** (`create` / `get` / `save` / `list` /
+  `stats`) con dos implementaciones, Postgres y memoria: las rutas no saben
+  cuál se usa.
 - **El store guarda el historial en SAN**, no objetos del motor: es
   serializable tal cual y la partida se reconstruye replaneando las jugadas.
 - **Todo pasa por chess.js**: la API nunca asume que una jugada es legal; el
   motor la valida y, si es ilegal, el estado no se modifica.
-- **Estado en memoria**: al reiniciar el proceso las partidas se pierden.
-  Aceptable en la Etapa 1; la interfaz `GameStore` existe precisamente para
-  cambiarlo después sin tocar el resto.
-
-## Qué NO incluye esta etapa
-
-Sin IAs (Gemini/DeepSeek vendrán después), sin tiempo real (Portal), sin
-frontend y sin persistencia entre reinicios.
+- **Una sola instancia**: los loops IA y los espectadores viven en memoria; al
+  reiniciar, las partidas IA en curso se cierran como `ABORTED`.
