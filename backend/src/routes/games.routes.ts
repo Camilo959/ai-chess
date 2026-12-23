@@ -4,6 +4,7 @@ import { IllegalMoveError, deriveStatus, toState } from '../chess/gameState.js'
 import { exportPgn } from '../chess/pgn.js'
 import { AIProviderError, type ChessAIProvider } from '../ai/provider.js'
 import type { Orchestrator } from '../ai/orchestrator.js'
+import type { Analyst } from '../engine/analyst.js'
 import {
   GameOverError,
   applyMoveToGame,
@@ -55,12 +56,12 @@ const listQuerySchema = {
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     offset: { type: 'integer', minimum: 0 },
     providerId: { type: 'string', minLength: 1, maxLength: 64 },
-    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'PAUSED'] },
+    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'PAUSED'] },
   },
   additionalProperties: false,
 } as const
 
-const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'PAUSED']
+const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'PAUSED']
 
 /** Errores de IA → HTTP. El prefijo AI_ distingue de los errores del jugador. */
 const AI_HTTP_STATUS: Record<AIProviderError['code'], number> = {
@@ -96,6 +97,7 @@ export function buildGameRoutes(
   orchestrator: Orchestrator,
   publisher: GamePublisher,
   limits: RouteLimits | false = false,
+  analyst?: Analyst,
 ): FastifyPluginAsync {
   /** Config de rate-limit por ruta (vacía si los límites están desactivados). */
   const limited = (pick: (l: RouteLimits) => RouteLimit) => ({ rateLimit: limits ? pick(limits) : (false as const) })
@@ -104,6 +106,16 @@ export function buildGameRoutes(
     /** Difunde a los espectadores sin bloquear ni romper la respuesta HTTP. */
     const broadcast = (id: string, state: GameState) => {
       publisher.publish(id, state).catch((err) => app.log.warn(`[live] publish failed game=${id}: ${err}`))
+    }
+
+    /** Analiza la partida entera sin hacer esperar a nadie; el avance llega por el WebSocket. */
+    const analyseInBackground = (id: string) => {
+      const announce = async () => {
+        const view = await getGameView(store, id)
+        if (view) broadcast(id, toState(view.record, view.game))
+      }
+      const report = () => void announce().catch((err) => app.log.warn(`[analysis] announce failed game=${id}: ${err}`))
+      void analyst?.update(id, report).then(report)
     }
 
     app.post('/games', { config: limited((l) => l.createGame) }, async (_request, reply) => {
@@ -133,6 +145,7 @@ export function buildGameRoutes(
           const state = await applyMoveToGame(store, id, request.body.move)
           if (!state) return gameNotFound(reply, id)
           broadcast(id, state)
+          if (state.isCheckmate || state.isStalemate || state.isDraw) analyseInBackground(id)
           return reply.send(state)
         } catch (error) {
           if (error instanceof IllegalMoveError) {
@@ -274,6 +287,25 @@ export function buildGameRoutes(
       if (!record) return gameNotFound(reply, request.params.id)
       return reply.send({ notes: record.moveReasonings ?? [] })
     })
+
+    /** Analiza una partida terminada que no lo esté (las anteriores a la Etapa 11, por ejemplo). */
+    app.post<{ Params: { id: string } }>(
+      '/games/:id/analysis',
+      { config: limited((l) => l.analysis) },
+      async (request, reply) => {
+        const { id } = request.params
+        const view = await getGameView(store, id)
+        if (!view) return gameNotFound(reply, id)
+        if (!analyst) {
+          return reply.code(503).send({ error: 'ANALYSIS_UNAVAILABLE', message: 'Stockfish is disabled on this server (ENGINE_NODES=0).' })
+        }
+        if (!view.record.outcome && !view.game.isGameOver()) {
+          return reply.code(409).send({ error: 'GAME_NOT_OVER', message: `Game "${id}" is still being played.` })
+        }
+        analyseInBackground(id)
+        return reply.code(202).send({ analyzing: true, gameId: id })
+      },
+    )
 
     app.get<{ Params: { id: string } }>('/games/:id/pgn', async (request, reply) => {
       const record = await store.get(request.params.id)

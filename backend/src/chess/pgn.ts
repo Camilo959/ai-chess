@@ -1,4 +1,4 @@
-import type { GameRecord } from '../types.js'
+import type { GameRecord, PositionEval } from '../types.js'
 import { replayGame } from './gameState.js'
 
 const RESULT = { white: '1-0', black: '0-1', draw: '1/2-1/2' } as const
@@ -8,6 +8,7 @@ const MODE = { guided: 'con lista de jugadas', unguided: 'sin lista de jugadas' 
 /** Valores del estándar PGN para la etiqueta Termination. */
 function termination(record: GameRecord): string {
   if (record.outcome?.kind === 'FORFEIT') return 'rules infraction'
+  if (record.outcome?.kind === 'ADJUDICATED') return 'adjudication'
   if (record.outcome) return 'abandoned'
   return record.winner ? 'normal' : 'unterminated'
 }
@@ -17,9 +18,16 @@ function commentText(text: string): string {
   return text.replaceAll('{', '(').replaceAll('}', ')').replace(/\s+/g, ' ').trim()
 }
 
+/** Valoración en el formato que leen Lichess y otros programas: [%eval 0.35] o [%eval #-3]. */
+function evalTag(e: PositionEval | undefined): string {
+  if (!e || e.mate === 0) return ''
+  return e.mate !== undefined ? `[%eval #${e.mate}]` : `[%eval ${((e.cp ?? 0) / 100).toFixed(2)}]`
+}
+
 /**
  * PGN completo para abrir la partida en otros programas: cabeceras con los
- * modelos y el resultado, y el razonamiento de cada IA como comentario.
+ * modelos y el resultado, y la valoración de Stockfish y el razonamiento de cada
+ * IA como comentarios.
  */
 export function exportPgn(record: GameRecord, nameOf: (providerId: string | undefined) => string): string {
   const notes = new Map(record.moveReasonings?.map((note) => [note.ply, note]))
@@ -28,8 +36,8 @@ export function exportPgn(record: GameRecord, nameOf: (providerId: string | unde
   const game = replayGame([])
   record.moves.forEach((san, i) => {
     game.move(san)
-    const note = notes.get(i + 1)
-    if (note?.reasoning) game.setComment(commentText(note.reasoning))
+    const comment = `${evalTag(record.analysis?.evals[i + 1])} ${commentText(notes.get(i + 1)?.reasoning ?? '')}`.trim()
+    if (comment) game.setComment(comment)
   })
 
   const [date, time] = record.createdAt.split(/[T.]/)

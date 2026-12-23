@@ -20,6 +20,9 @@ alter table games add column if not exists pause jsonb;
 update games set ai_mode = 'guided'
   where ai_mode is null and white_provider_id is not null and black_provider_id is not null;
 
+-- Etapa 11: valoraciones de Stockfish y resumen por bando.
+alter table games add column if not exists analysis jsonb;
+
 create index if not exists games_created_at_idx on games (created_at desc);
 create index if not exists games_status_idx on games (status);
 create index if not exists games_white_provider_idx on games (white_provider_id);

@@ -6,6 +6,7 @@ import type { GameStore } from './gameStore.js'
 import { clampLimit } from './gameStore.js'
 import type {
   AIMode,
+  GameAnalysis,
   GameOutcome,
   GamePause,
   GameRecord,
@@ -88,19 +89,26 @@ export class PostgresGameStore implements GameStore {
     `
   }
 
+  async saveAnalysis(id: string, analysis: GameAnalysis): Promise<void> {
+    await this.sql`update games set analysis = ${this.json(analysis)} where id = ${id}`
+  }
+
   async list(options: ListGamesOptions = {}): Promise<ListGamesResult> {
     const limit = clampLimit(options.limit)
     const offset = Math.max(0, options.offset ?? 0)
     const providerId = options.providerId ?? null
     const status = options.status ?? null
 
+    // Sin razonamientos ni análisis: pesan y el historial no los muestra.
     const rows = (await this.sql`
-      select * from games
+      select id, created_at, finished_at, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, pause,
+             jsonb_array_length(moves) as move_count
+      from games
       where (${providerId}::text is null or white_provider_id = ${providerId} or black_provider_id = ${providerId})
         and (${status}::text is null or status = ${status})
       order by created_at desc
       limit ${limit} offset ${offset}
-    `) as unknown as GameRow[]
+    `) as unknown as SummaryRow[]
 
     const totals = (await this.sql`
       select count(*)::int as total from games
@@ -156,6 +164,18 @@ export class PostgresGameStore implements GameStore {
       illegal: number
     }>
 
+    const analysisRows = (await this.sql`
+      select side_provider as provider_id,
+             sum((analysis->side->>'moves')::int)::int as moves,
+             sum((analysis->side->>'accuracy')::numeric * (analysis->side->>'moves')::int) as accuracy_sum,
+             sum((analysis->side->>'mistakes')::int)::int as mistakes,
+             sum((analysis->side->>'blunders')::int)::int as blunders
+      from games,
+           lateral (values (white_provider_id, 'white'), (black_provider_id, 'black')) as sides(side_provider, side)
+      where side_provider is not null and analysis is not null and (${mode}::text is null or ai_mode = ${mode})
+      group by side_provider
+    `) as unknown as Array<{ provider_id: string; moves: number; accuracy_sum: string; mistakes: number; blunders: number }>
+
     // Los intentos que costaron la partida no tienen jugada: viven en el desenlace.
     const forfeitRows = (await this.sql`
       select case when outcome->>'loser' = 'white' then white_provider_id else black_provider_id end as provider_id,
@@ -194,11 +214,16 @@ export class PostgresGameStore implements GameStore {
     const telemetryOf = (providerId: string) => {
       const notes = noteRows.find((n) => n.provider_id === providerId)
       const lost = forfeitRows.find((f) => f.provider_id === providerId)
+      const engine = analysisRows.find((a) => a.provider_id === providerId)
       return {
         aiMoves: notes?.ai_moves ?? 0,
         avgLatencyMs: Math.round(Number(notes?.avg_latency ?? 0)),
         avgTokens: Math.round(Number(notes?.avg_tokens ?? 0)),
         illegalAttempts: (notes?.illegal ?? 0) + (lost?.illegal ?? 0),
+        analyzedMoves: engine?.moves ?? 0,
+        accuracy: engine?.moves ? Math.round((Number(engine.accuracy_sum) / engine.moves) * 10) / 10 : 0,
+        mistakes: engine?.mistakes ?? 0,
+        blunders: engine?.blunders ?? 0,
       }
     }
 
@@ -235,12 +260,11 @@ export class PostgresGameStore implements GameStore {
 
 // --- mapeo fila ↔ record ----------------------------------------------------
 
-interface GameRow {
+interface SummaryRow {
   id: string
   created_at: string | Date
   finished_at: string | Date | null
-  moves: string[]
-  move_reasonings: MoveReasoning[]
+  move_count: number
   status: string
   winner: 'white' | 'black' | 'draw' | null
   white_provider_id: string | null
@@ -248,6 +272,12 @@ interface GameRow {
   outcome: GameOutcome | null
   ai_mode: AIMode | null
   pause: GamePause | null
+}
+
+interface GameRow extends Omit<SummaryRow, 'move_count'> {
+  moves: string[]
+  move_reasonings: MoveReasoning[]
+  analysis: GameAnalysis | null
 }
 
 function iso(value: string | Date | null | undefined): string | undefined {
@@ -269,17 +299,18 @@ function rowToRecord(row: GameRow): GameRecord {
     aiMode: row.ai_mode ?? undefined,
     pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
+    analysis: row.analysis ?? undefined,
   }
 }
 
-function rowToSummary(row: GameRow): GameSummary {
+function rowToSummary(row: SummaryRow): GameSummary {
   return {
     id: row.id,
     createdAt: iso(row.created_at)!,
     finishedAt: iso(row.finished_at),
     status: row.status as GameStatus,
     winner: row.winner ?? undefined,
-    moveCount: Array.isArray(row.moves) ? row.moves.length : 0,
+    moveCount: row.move_count,
     whiteProviderId: row.white_provider_id ?? undefined,
     blackProviderId: row.black_provider_id ?? undefined,
     aiMode: row.ai_mode ?? undefined,
