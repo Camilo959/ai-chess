@@ -73,6 +73,17 @@ escucha. Las jugadas siempre entran por REST.
 4. Si una IA tiene que esperar cuota, el backend envía `aiWait` y la partida
    muestra hasta qué hora espera.
 
+## Repasar una partida
+
+Con los botones bajo el tablero, las flechas ← y → o tocando una jugada de la
+planilla. Mientras no se retroceda, la vista sigue a la partida; si se retrocede
+durante una partida en directo, se queda donde está hasta volver al final.
+
+- `lib/useReplay.ts` lleva la jugada que se ve y pide `GET /games/:id/notes`
+  solo al retroceder.
+- **PGN**: copiar o descargar, con los razonamientos como comentarios. Copiar
+  necesita HTTPS o `localhost`.
+
 ## El tablero
 
 Tres vistas: 3D, 3D desde arriba y 2D. La elección se guarda en el navegador.
@@ -100,6 +111,8 @@ frontend/
 ├── components/
 │   ├── GameView.tsx            # partida: jugador y espectador
 │   ├── ScoreSheet.tsx          # planilla de jugadas
+│   ├── ReplayControls.tsx      # botones para repasar
+│   ├── PgnLinks.tsx            # copiar y descargar PGN
 │   ├── GamesTable.tsx          # tabla de partidas
 │   ├── Nav.tsx                 # navegación
 │   └── board/                  # tablero: selector de vista, 3D y 2D
@@ -109,5 +122,6 @@ frontend/
     ├── live.ts                 # useGameLive: WebSocket con reconexión
     ├── position.ts             # posición, destinos legales e identidad de piezas
     ├── useGame.ts              # sincronización de una partida
+    ├── useReplay.ts            # jugada que se ve y notas anteriores
     └── useProviders.ts         # nombres de los modelos
 ```

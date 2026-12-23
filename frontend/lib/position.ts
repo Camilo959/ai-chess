@@ -16,8 +16,9 @@ export interface LastMove {
   to: string;
 }
 
-/** Lo que el tablero necesita saber de una partida además de su FEN. */
+/** Lo que el tablero necesita saber de una posición. */
 export interface PositionInfo {
+  fen: string;
   lastMove?: LastMove;
   /** Casilla del rey en jaque. */
   check?: string;
@@ -46,7 +47,7 @@ export function describePosition(moves: readonly string[]): PositionInfo {
   }
 
   const check = chess.inCheck() ? chess.findPiece({ type: "k", color: chess.turn() })[0] : undefined;
-  return { lastMove, check, targets, promotions };
+  return { fen: chess.fen(), lastMove, check, targets, promotions };
 }
 
 /** Casilla → coordenadas del tablero: x crece hacia la h, z hacia las blancas. */

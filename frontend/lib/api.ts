@@ -34,6 +34,12 @@ export interface AIWait {
   until: string;
 }
 
+/** Respuesta de una IA que no se pudo jugar. */
+export interface RejectedAttempt {
+  code: string;
+  answer?: string;
+}
+
 /** Lo que dejó la IA junto a su jugada. */
 export interface MoveNote {
   ply?: number;
@@ -42,7 +48,7 @@ export interface MoveNote {
   providerId: string;
   reasoning?: string;
   latencyMs?: number;
-  rejected?: { code: string; answer?: string }[];
+  rejected?: RejectedAttempt[];
 }
 
 /** Desenlace administrativo fijado por el backend (loop IA). */
@@ -51,6 +57,8 @@ export interface GameOutcome {
   loser?: "white" | "black";
   reason: string;
   at: string;
+  /** En FORFEIT: los intentos rechazados que costaron la partida. */
+  rejected?: RejectedAttempt[];
 }
 
 /** Estado de la partida que devuelve el backend (subconjunto que usa la UI). */
@@ -183,6 +191,20 @@ export function createGame(): Promise<GameState> {
 
 export function getGame(id: string): Promise<GameState> {
   return request<GameState>(`/games/${encodeURIComponent(id)}`);
+}
+
+export function getNotes(id: string): Promise<{ notes: MoveNote[] }> {
+  return request<{ notes: MoveNote[] }>(`/games/${encodeURIComponent(id)}/notes`);
+}
+
+export function pgnUrl(id: string): string {
+  return `${API_URL}/games/${encodeURIComponent(id)}/pgn`;
+}
+
+export async function getPgn(id: string): Promise<string> {
+  const res = await fetch(pgnUrl(id));
+  if (!res.ok) throw new ApiError(`Error HTTP ${res.status}`, res.status);
+  return res.text();
 }
 
 export function sendMove(id: string, move: string): Promise<GameState> {

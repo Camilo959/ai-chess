@@ -7,6 +7,16 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 10] — 2026-12-22
+
+### Añadido
+
+- **Repaso jugada a jugada**: botones, flechas del teclado, planilla pulsable y
+  reproducción automática, con el razonamiento de cada jugada y las jugadas
+  ilegales que la IA propuso antes. Funciona también durante una partida.
+- **PGN** para copiar o descargar, con modelos, resultado y razonamientos.
+- `GET /games/:id/notes` y `GET /games/:id/pgn`. 100 tests (5 nuevos).
+
 ## [Etapa 9] — 2026-12-22
 
 Interfaz nueva, con la idea de una sala de torneo: el tablero manda y la planilla

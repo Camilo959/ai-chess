@@ -64,7 +64,17 @@ se aplica y se devuelve el nuevo estado completo.
 curl http://localhost:3000/games/<id>
 ```
 
-### Formato de respuesta (los tres endpoints devuelven lo mismo)
+### `GET /games/:id/notes` — razonamientos
+
+`{ "notes": [...] }`: por cada jugada de IA, su número (`ply`), razonamiento,
+latencia, tokens e intentos rechazados.
+
+### `GET /games/:id/pgn` — descargar en PGN
+
+Con los nombres de los modelos, el resultado y los razonamientos como
+comentarios. Se abre en cualquier programa de ajedrez.
+
+### Formato de respuesta (crear, mover y consultar devuelven lo mismo)
 
 ```jsonc
 {
@@ -247,7 +257,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 95 tests):
+Cobertura (Vitest, 100 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -271,6 +281,8 @@ Cobertura (Vitest, 95 tests):
 - `tests/live.test.ts` — hub y ruta WebSocket.
 - `tests/quota.test.ts` — límites de cuota, pausa y reanudación, telemetría y
   modos con o sin lista de jugadas.
+- `tests/replay.test.ts` — notas por jugada y exportación a PGN, leída de vuelta
+  con chess.js.
 - `tests/robustness.test.ts` — límites, apagado ordenado, partidas huérfanas y
   errores de cliente.
 
@@ -302,7 +314,8 @@ backend/
 │   ├── realtime/
 │   │   └── gameHub.ts         # GamePublisher + hub WebSocket por partida
 │   ├── chess/
-│   │   └── gameState.ts       # wrapper de chess.js: SAN/UCI, snapshot, estado
+│   │   ├── gameState.ts       # wrapper de chess.js: SAN/UCI, snapshot, estado
+│   │   └── pgn.ts             # exportación a PGN con razonamientos
 │   └── types.ts               # tipos compartidos (GameState, GameRecord, ...)
 ├── sql/
 │   └── schema.sql             # tabla games + índices

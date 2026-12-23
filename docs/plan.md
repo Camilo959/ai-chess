@@ -11,8 +11,8 @@ cosa y hace otra.
 | 1 a 7 | Árbitro, IAs, tiempo real, persistencia, límites | Hecha |
 | 8. Base | Pausa y reanudación, telemetría, dos modos, 5 modelos | Hecha |
 | 9. Interfaz y tablero 3D | Rediseño completo según [diseno.md](diseno.md) | Hecha |
-| 10. Replay y PGN | Repasar la partida jugada a jugada con el razonamiento | Siguiente |
-| 11. Stockfish | Evaluación, errores y precisión, calculados en el backend y guardados | Pendiente |
+| 10. Replay y PGN | Repasar la partida jugada a jugada con el razonamiento | Hecha |
+| 11. Stockfish | Evaluación, errores y precisión, calculados en el backend y guardados | Siguiente |
 | 12. Humano vs IA | Elegir color y rival | Pendiente |
 | 13. Torneos y ELO | Cola que continúa sola cuando vuelve la cuota | Pendiente |
 | 14. Login y API keys propias | GitHub; claves cifradas; solo quien crea la partida puede detenerla | Pendiente |
