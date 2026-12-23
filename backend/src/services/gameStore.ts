@@ -10,6 +10,7 @@ import type {
   ListGamesResult,
   SideAnalysis,
   StatsOptions,
+  Tournament,
   VersusHumans,
 } from '../types.js'
 import { humanSide } from './gameService.js'
@@ -27,6 +28,7 @@ import { humanSide } from './gameService.js'
  *   cuando la partida quizá ya avanzó y un save() pisaría la última jugada.
  * - list(options): historial paginado con filtros.
  * - stats(): agregados para la página de estadísticas.
+ * - *Tournament(s)(): torneos; listTournaments() da los 50 más recientes primero.
  *
  * Implementaciones: InMemoryGameStore (tests/dev sin DATABASE_URL) y
  * PostgresGameStore (Supabase). Las rutas no conocen la implementación.
@@ -38,6 +40,9 @@ export interface GameStore {
   saveAnalysis(id: string, analysis: GameAnalysis): Promise<void>
   list(options?: ListGamesOptions): Promise<ListGamesResult>
   stats(options?: StatsOptions): Promise<GameStats>
+  saveTournament(tournament: Tournament): Promise<void>
+  getTournament(id: string): Promise<Tournament | undefined>
+  listTournaments(): Promise<Tournament[]>
 }
 
 /**
@@ -46,6 +51,7 @@ export interface GameStore {
  */
 export class InMemoryGameStore implements GameStore {
   private readonly games = new Map<string, GameRecord>()
+  private readonly tournaments = new Map<string, Tournament>()
 
   async create(): Promise<GameRecord> {
     const record: GameRecord = {
@@ -71,6 +77,18 @@ export class InMemoryGameStore implements GameStore {
     if (game) game.analysis = structuredClone(analysis)
   }
 
+  async saveTournament(tournament: Tournament): Promise<void> {
+    this.tournaments.set(tournament.id, structuredClone(tournament))
+  }
+
+  async getTournament(id: string): Promise<Tournament | undefined> {
+    return structuredClone(this.tournaments.get(id))
+  }
+
+  async listTournaments(): Promise<Tournament[]> {
+    return structuredClone([...this.tournaments.values()].reverse().slice(0, 50))
+  }
+
   async list(options: ListGamesOptions = {}): Promise<ListGamesResult> {
     const limit = clampLimit(options.limit)
     const offset = Math.max(0, options.offset ?? 0)
@@ -78,6 +96,7 @@ export class InMemoryGameStore implements GameStore {
     const all = [...this.games.values()]
       .filter((g) => (options.providerId ? g.whiteProviderId === options.providerId || g.blackProviderId === options.providerId : true))
       .filter((g) => (options.status ? recordStatus(g) === options.status : true))
+      .filter((g) => (options.tournamentId ? g.tournamentId === options.tournamentId : true))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
     return {

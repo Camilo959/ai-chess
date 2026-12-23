@@ -7,6 +7,33 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 13] — 2026-12-23
+
+### Añadido
+
+- **Torneos** de todos contra todos, a una vuelta o a ida y vuelta, con tabla
+  cruzada. Juegan una partida a la vez y siguen solos: si un modelo se queda sin
+  cuota, continúan con las partidas de los demás y vuelven a la suya cuando se
+  puede, también tras un reinicio. Se pueden pausar, reanudar y cancelar.
+- **ELO** de cada modelo con su margen de error, por separado en cada modo.
+- `/tournaments` en la API y en la web. 154 tests (23 nuevos).
+
+### Cambiado
+
+- Una partida entre IAs que llega a 30 minutos queda en pausa. Antes terminaba sin
+  resultado y se perdía la cuota gastada.
+- Las estadísticas se abren en "Con lista de jugadas", que ya tiene su ELO.
+
+### Base de datos
+
+- Tabla `tournaments` y columna `tournament_id` en `games`. Aplicar con
+  `npx tsx scripts/migrate-db.ts`.
+
+### Verificación real
+
+- Un torneo de 3 modelos simulados sobre Supabase, con cuota agotada, pausa y
+  reinicio. Se borró al terminar. Sin peticiones a las APIs de IA.
+
 ## [Etapa 12] — 2026-12-22
 
 ### Añadido

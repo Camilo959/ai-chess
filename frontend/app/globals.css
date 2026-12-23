@@ -576,6 +576,20 @@ h2 {
   accent-color: var(--ink);
 }
 
+/* Torneos */
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1.5rem clamp(1.5rem, 4vw, 3.5rem);
+  margin-block: 1rem 1.5rem;
+}
+
+.tournament-head {
+  display: grid;
+  gap: 1.1rem;
+}
+
 /* Controles */
 
 button,
@@ -739,6 +753,17 @@ select:hover:not(:disabled) {
   padding-right: 0;
 }
 
+.table .cross-cell {
+  min-width: 3rem;
+  padding-inline: 0.5rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.cross td[data-self] {
+  background: var(--paper-2);
+}
+
 .table .strong,
 .table td[data-won] {
   font-weight: 700;
@@ -747,6 +772,16 @@ select:hover:not(:disabled) {
 .nowrap,
 .table td:last-child {
   white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .nav {
+    gap: 1.25rem;
+  }
+
+  .nav nav {
+    gap: 1rem;
+  }
 }
 
 @media (max-width: 900px) {

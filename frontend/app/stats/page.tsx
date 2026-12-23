@@ -23,7 +23,7 @@ function blunderRate(p: ProviderStats): string {
 export default function StatsPage() {
   const { nameOf } = useProviders();
   const [stats, setStats] = useState<GameStats | null>(null);
-  const [mode, setMode] = useState<AIMode | "">("");
+  const [mode, setMode] = useState<AIMode | "">("guided");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +42,14 @@ export default function StatsPage() {
     };
   }, [mode]);
 
+  // Por ELO; quien aún no tiene, al final y por número de partidas.
+  const place = (id: string) => stats?.ratings.findIndex((r) => r.providerId === id) ?? -1;
+  const ranked = [...(stats?.byProvider ?? [])].sort((a, b) => (place(a.providerId) + 1 || Infinity) - (place(b.providerId) + 1 || Infinity) || 0);
+  const elo = (id: string) => {
+    const rating = stats?.ratings[place(id)];
+    return rating ? <><strong>{rating.elo}</strong> ±{rating.margin}</> : "—";
+  };
+
   return (
     <main className="page">
       <h1>Modelos</h1>
@@ -50,10 +58,10 @@ export default function StatsPage() {
         <label>
           Partidas
           <select value={mode} onChange={(e) => setMode(e.target.value as AIMode | "")}>
-            <option value="">Todas</option>
             {MODES.map((m) => (
               <option key={m} value={m}>{MODE_LABEL[m]}</option>
             ))}
+            <option value="">Todas</option>
           </select>
         </label>
         {stats && (
@@ -74,6 +82,7 @@ export default function StatsPage() {
             <thead>
               <tr>
                 <th>Modelo</th>
+                {mode && <th className="num">ELO</th>}
                 <th className="num">Partidas</th>
                 <th className="num">Ganadas</th>
                 <th className="num">Tablas</th>
@@ -82,9 +91,10 @@ export default function StatsPage() {
               </tr>
             </thead>
             <tbody>
-              {stats.byProvider.map((p) => (
+              {ranked.map((p) => (
                 <tr key={p.providerId}>
                   <td className="strong">{nameOf(p.providerId)}</td>
+                  {mode && <td className="num nowrap">{elo(p.providerId)}</td>}
                   <td className="num">{p.games}</td>
                   <td className="num">{p.wins}</td>
                   <td className="num">{p.draws}</td>
@@ -95,6 +105,11 @@ export default function StatsPage() {
             </tbody>
           </table>
         </div>
+        <p className="muted table-note">
+          {mode
+            ? "El ELO parte de 1500 y solo compara a estos modelos entre sí: no equivale al de una persona. Con pocas partidas es orientativo; ± indica cuánto puede variar."
+            : "El ELO se calcula por separado con lista y sin lista de jugadas. Elige una de las dos para verlo."}
+        </p>
 
         <section className="recent">
           <h2>Cómo juegan</h2>
@@ -111,7 +126,7 @@ export default function StatsPage() {
                 </tr>
               </thead>
               <tbody>
-                {stats.byProvider.map((p) => (
+                {ranked.map((p) => (
                   <tr key={p.providerId}>
                     <td className="strong">{nameOf(p.providerId)}</td>
                     <td className="num strong">{p.analyzedMoves ? `${decimal(p.accuracy)} %` : "—"}</td>

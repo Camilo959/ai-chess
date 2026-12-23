@@ -148,8 +148,9 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
   seguidas, o al llegar al tope (`AI_LOOP_MAX_MOVES`, 150 jugadas), la partida
   acaba como **ADJUDICATED** con ganador o tablas. Ver
   [Análisis](#análisis-con-stockfish-etapa-11).
-- **Salvaguardas**: tope de tiempo (`AI_LOOP_MAX_DURATION_MS`, 30 min), y de
-  jugadas si Stockfish está apagado → **ABORTED** con `reason`, sin resultado.
+- **Salvaguardas**: al llegar a `AI_LOOP_MAX_DURATION_MS` (30 min) queda en
+  pausa. Con Stockfish apagado, el tope de jugadas la termina como **ABORTED**, sin
+  resultado.
 - **Difusión best-effort**: cada jugada aplicada (IA o manual) se publica
   a los espectadores por WebSocket (ver abajo). Si falla, se loguea y la
   partida continúa — el árbitro es la fuente de verdad, no el canal.
@@ -177,6 +178,32 @@ jugada llega por el WebSocket.
 - En `GET /stats` va aparte, en `versusHumans`; el resto solo cuenta partidas
   entre IAs.
 - Tras un reinicio queda en pausa solo si le tocaba a la IA.
+
+## Torneos y ELO (Etapa 13)
+
+```bash
+curl -X POST http://localhost:3000/tournaments \
+  -H "Content-Type: application/json" \
+  -d '{"providerIds": ["gemini", "groq", "qwen"], "rounds": 2, "mode": "guided"}'
+```
+
+| Ruta | Qué hace |
+|---|---|
+| `POST /tournaments` | Crea y empieza una liga de 2 a 8 modelos, con `rounds` 1 o 2 |
+| `GET /tournaments` | Los 50 más recientes |
+| `GET /tournaments/:id` | Partidas, clasificación, partida en juego (`currentGameId`) y, si nadie tiene cuota, cuándo sigue (`waitingUntil`) |
+| `POST /tournaments/:id/pause`, `/resume`, `/cancel` | Lo pausa, lo reanuda o lo termina para siempre |
+
+- Hay un torneo en marcha como máximo (409 `TOURNAMENT_IN_PROGRESS`), con una
+  partida a la vez. Esa partida ocupa cupo de `AI_LOOP_MAX_CONCURRENT`.
+- Los emparejamientos siguen el sistema Berger, que reparte los colores.
+- Parar o reanudar una de sus partidas por separado da 409 `TOURNAMENT_GAME`.
+- Todo su estado está en la base de datos: tras un reinicio sigue por donde iba.
+  Qué hace sin cuota, en [docs/cuotas.md](../docs/cuotas.md).
+
+`GET /stats?mode=guided` incluye `ratings`: el ELO de cada modelo en ese modo y su
+margen del 95 %. Se calcula con todos los resultados a la vez (máxima
+verosimilitud), como las listas de motores de ajedrez. Sin `mode` llega vacío.
 
 ## Análisis con Stockfish (Etapa 11)
 
@@ -211,6 +238,7 @@ de API de los modelos.
 |---|---|---|
 | Loops IA simultáneos en el servidor | 429 `TOO_MANY_AI_LOOPS` | `AI_LOOP_MAX_CONCURRENT` (3) |
 | `POST /start-ai-loop`, `/start-vs-ai` y `/resume-ai-loop` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
+| `POST /tournaments` por IP | 429 `RATE_LIMITED` | `RATE_TOURNAMENTS_PER_HOUR` (5/h) |
 | `POST /analysis` por IP | 429 `RATE_LIMITED` | `RATE_ANALYSES_PER_HOUR` (20/h) |
 | `POST /games` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
 | `POST /move` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
@@ -298,7 +326,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 131 tests):
+Cobertura (Vitest, 154 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -320,6 +348,8 @@ Cobertura (Vitest, 131 tests):
   provider colgado, 409s de los endpoints y `aiLoopRunning`.
 - `tests/human.test.ts` — persona contra IA: turnos, rendirse, pausas, análisis
   solo al final y estadísticas aparte.
+- `tests/tournament.test.ts` — calendario, qué partida toca según la cuota, torneo
+  completo, pausa, cancelación, reinicio y ELO.
 - `tests/live.test.ts` — hub y ruta WebSocket.
 - `tests/quota.test.ts` — límites de cuota, pausa y reanudación, telemetría y
   modos con o sin lista de jugadas.
@@ -343,11 +373,16 @@ backend/
 │   ├── rateLimits.ts          # límites por IP, configurables por entorno
 │   ├── routes/
 │   │   ├── games.routes.ts    # partidas, loop IA, historial, stats y providers
+│   │   ├── tournaments.routes.ts # torneos
 │   │   └── live.routes.ts     # GET /games/:id/live (WebSocket)
 │   ├── services/
 │   │   ├── gameStore.ts       # interfaz GameStore + InMemoryGameStore
 │   │   ├── postgresGameStore.ts # GameStore sobre Postgres/Supabase
 │   │   └── gameService.ts     # aplicar jugada y desenlaces (servicio interno)
+│   ├── tournaments/
+│   │   ├── schedule.ts        # emparejamientos, siguiente partida y clasificación
+│   │   └── manager.ts         # juega los torneos en segundo plano
+│   ├── stats/elo.ts           # ELO y su margen
 │   ├── ai/
 │   │   ├── provider.ts        # ChessAIProvider + AIProviderError tipado
 │   │   ├── openaiCompatible.ts# adaptador único, parametrizado por config

@@ -210,7 +210,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     expect(publisher.published.at(-1)?.state.status).toBe('ABORTED')
   })
 
-  it('para por tope de tiempo antes de la primera jugada', async () => {
+  it('al llegar al tope de tiempo queda en pausa, sin perder lo jugado', async () => {
     const white = fakeProvider('white-ai', () => 'e4')
     const black = fakeProvider('black-ai', () => 'e5')
     const { app, store, orchestrator } = buildTestApp({ white, black, options: { maxDurationMs: 0 } })
@@ -220,9 +220,8 @@ describe('orchestrator: loop IA-vs-IA', () => {
     await until(() => !orchestrator.isRunning(id))
 
     const state = await getState(app, id)
-    expect(state.status).toBe('ABORTED')
-    expect(state.outcome?.reason).toContain('time limit')
-    expect(state.moveHistory).toEqual([])
+    expect(state).toMatchObject({ status: 'PAUSED', pause: { reason: 'TIME' } })
+    expect(state.outcome).toBeUndefined()
     expect(white.calls.length).toBe(0)
   })
 

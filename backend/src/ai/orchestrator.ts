@@ -89,11 +89,11 @@ interface Logger {
   error: (msg: string) => void
 }
 
-type StoppedBy = 'manual' | 'shutdown' | 'resign'
+type StoppedBy = 'manual' | 'shutdown' | 'hold' | 'resign'
 
 interface RunningLoop {
   abort: AbortController
-  /** Quién lo cortó: 'manual' termina la partida, 'shutdown' la deja en pausa y 'resign' lo resuelve resign(). */
+  /** Quién lo cortó: 'manual' termina la partida, 'shutdown' y 'hold' la dejan en pausa y 'resign' lo resuelve resign(). */
   stoppedBy?: StoppedBy
   startedAt: number
   /** Contra una persona dura un turno: no ocupa cupo, ni hace pausas, ni valora. */
@@ -273,6 +273,19 @@ export function createOrchestrator(deps: {
     return true
   }
 
+  /** Pone en pausa una partida en curso y espera a que quede guardada. */
+  async function hold(gameId: string): Promise<void> {
+    const loop = running.get(gameId)
+    if (!loop) return
+    cut(gameId, 'hold')
+    await loop.done
+  }
+
+  /** Se resuelve cuando la partida deja de jugarse: por terminar o por quedar en pausa. */
+  async function finished(gameId: string): Promise<void> {
+    await running.get(gameId)?.done
+  }
+
   /** Da por terminada (ABORTED) una partida en pausa. true si lo estaba. */
   async function abandonPaused(gameId: string): Promise<boolean> {
     const record = await store.get(gameId)
@@ -326,7 +339,8 @@ export function createOrchestrator(deps: {
           break
         }
         if (Date.now() - loop.startedAt >= options.maxDurationMs) {
-          await finishWith(gameId, { kind: 'ABORTED', reason: `time limit reached (${Math.round(options.maxDurationMs / 1000)}s)` })
+          const paused = await setGamePause(store, gameId, { reason: 'TIME', at: new Date().toISOString() })
+          if (paused) await publishBestEffort(gameId, paused)
           break
         }
 
@@ -388,14 +402,15 @@ export function createOrchestrator(deps: {
         }
       }
 
-      // Corte con la partida aún activa: el manual la termina; el apagado la guarda en pausa.
+      // Corte con la partida aún activa: el manual la termina; los demás la guardan en pausa.
       if (loop.stoppedBy) {
         const view = await getGameView(store, gameId)
         if (view && !view.record.outcome && !view.game.isGameOver()) {
           if (loop.stoppedBy === 'manual') {
             await finishWith(gameId, { kind: 'ABORTED', reason: 'stopped manually' })
-          } else if (loop.stoppedBy === 'shutdown' && aiToMove(view.record, view.record.moves.length)) {
-            const paused = await setGamePause(store, gameId, { reason: 'RESTART', at: new Date().toISOString() })
+          } else if (loop.stoppedBy !== 'resign' && aiToMove(view.record, view.record.moves.length)) {
+            const reason = loop.stoppedBy === 'hold' ? 'MANUAL' : 'RESTART'
+            const paused = await setGamePause(store, gameId, { reason, at: new Date().toISOString() })
             if (paused) await publishBestEffort(gameId, paused)
           }
         }
@@ -572,7 +587,7 @@ export function createOrchestrator(deps: {
     }
   }
 
-  return { start, resume, reply, resign, stop, abandonPaused, analyseInBackground, stopAll, recoverOrphans, isRunning, waitOf, options }
+  return { start, resume, reply, resign, stop, hold, finished, abandonPaused, analyseInBackground, stopAll, recoverOrphans, isRunning, waitOf, options }
 }
 
 export type Orchestrator = ReturnType<typeof createOrchestrator>

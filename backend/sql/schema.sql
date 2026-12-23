@@ -23,6 +23,17 @@ update games set ai_mode = 'guided'
 -- Etapa 11: valoraciones de Stockfish y resumen por bando.
 alter table games add column if not exists analysis jsonb;
 
+-- Etapa 13: torneos. La tabla solo la usa el backend, que se conecta como dueño:
+-- con RLS activado y sin políticas, la API pública de Supabase no la puede leer.
+create table if not exists tournaments (
+  id uuid primary key,
+  created_at timestamptz not null,
+  data jsonb not null
+);
+alter table tournaments enable row level security;
+alter table games add column if not exists tournament_id uuid;
+create index if not exists games_tournament_idx on games (tournament_id) where tournament_id is not null;
+
 create index if not exists games_created_at_idx on games (created_at desc);
 create index if not exists games_status_idx on games (status);
 create index if not exists games_white_provider_idx on games (white_provider_id);

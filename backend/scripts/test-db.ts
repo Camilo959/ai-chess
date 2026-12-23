@@ -4,10 +4,13 @@
  *
  * Uso:  npx tsx scripts/test-db.ts
  */
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { Chess } from 'chess.js'
 import { analyse } from '../src/engine/analysis.js'
 import { applyMoveToGame, clearGamePause, setGamePause } from '../src/services/gameService.js'
 import { PostgresGameStore } from '../src/services/postgresGameStore.js'
+import type { Tournament } from '../src/types.js'
 
 try {
   process.loadEnvFile()
@@ -23,6 +26,7 @@ if (!url) {
 
 const store = new PostgresGameStore(url)
 const created: string[] = []
+const tournaments: string[] = []
 
 try {
   // 1) create + jugadas
@@ -67,6 +71,19 @@ try {
   await store.save({ ...g3, whiteProviderId: 'gemini', aiMode: 'guided', lastStatus: 'RESIGNED', winner: 'white' })
   const after = await store.stats()
 
+  // 4) torneo con una partida asignada
+  const tournament: Tournament = {
+    id: randomUUID(), createdAt: new Date().toISOString(), status: 'PAUSED', mode: 'guided', rounds: 1,
+    providerIds: ['gemini', 'groq'], pairings: [{ round: 1, white: 'gemini', black: 'groq' }],
+  }
+  tournaments.push(tournament.id)
+  await store.saveTournament(tournament)
+  const g4 = await store.create()
+  created.push(g4.id)
+  await store.save({ ...g4, tournamentId: tournament.id })
+  tournament.pairings[0].gameId = g4.id
+  await store.saveTournament(tournament)
+
   // verificaciones
   const got = await store.get(g1.id)
   const ok = (cond: boolean, msg: string) => {
@@ -96,6 +113,10 @@ try {
   const gem = stats.byProvider.find((p) => p.providerId === 'gemini')
   ok(gem !== undefined && gem.games >= 2, `stats gemini games: ${gem?.games}`)
   ok(stats.totals.finished >= 1, `stats finished: ${stats.totals.finished}`)
+  ok(isDeepStrictEqual(await store.getTournament(tournament.id), tournament), 'torneo persistido')
+  ok((await store.listTournaments())[0]?.id === tournament.id, 'torneos, los más recientes primero')
+  const own = await store.list({ tournamentId: tournament.id })
+  ok(own.total === 1 && own.games[0].id === g4.id && (await store.get(g4.id))?.tournamentId === tournament.id, 'partida ligada a su torneo')
   const [was, now] = [before, after].map((s) => s.versusHumans.find((v) => v.providerId === 'gemini'))
   ok(now?.wins === (was?.wins ?? 0) + 1 && now.games === (was?.games ?? 0) + 1, `contra personas: ${JSON.stringify(now)}`)
   ok(JSON.stringify([after.byProvider, after.totals]) === JSON.stringify([before.byProvider, before.totals]), 'la partida contra una persona no toca la clasificación')
@@ -108,6 +129,7 @@ try {
   for (const id of created) {
     await store.sql`delete from games where id = ${id}`
   }
+  for (const id of tournaments) await store.sql`delete from tournaments where id = ${id}`
   console.log('🧹 Partidas de prueba eliminadas.')
   await store.close()
 }

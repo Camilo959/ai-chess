@@ -21,9 +21,9 @@ export type GameStatus =
 /** guided: las IAs reciben la lista de jugadas legales. unguided: no. */
 export type AIMode = "guided" | "unguided";
 
-/** Partida IA en pausa (cuota, proveedor o reinicio del servidor): nadie pierde. */
+/** Partida IA en pausa (cuota, proveedor, reinicio, tiempo o torneo pausado): nadie pierde. */
 export interface GamePause {
-  reason: "QUOTA" | "PROVIDER" | "RESTART";
+  reason: "QUOTA" | "PROVIDER" | "RESTART" | "TIME" | "MANUAL";
   providerId?: string;
   at: string;
   retryAt?: string;
@@ -114,6 +114,7 @@ export interface GameState {
   whiteProviderId?: string;
   blackProviderId?: string;
   aiMode?: AIMode;
+  tournamentId?: string;
   pause?: GamePause;
   lastNote?: MoveNote;
   analysis?: GameAnalysis;
@@ -178,12 +179,62 @@ export interface VersusHumans {
   draws: number;
 }
 
+/** El ELO real está en elo ± margin con un 95 % de confianza. */
+export interface Rating {
+  providerId: string;
+  elo: number;
+  margin: number;
+  games: number;
+}
+
 /** Todo sobre partidas entre IAs, salvo versusHumans. */
 export interface GameStats {
+  /** De mayor a menor. Vacío si no se pide un modo. */
+  ratings: Rating[];
   byProvider: ProviderStats[];
   headToHead: HeadToHeadStats[];
   versusHumans: VersusHumans[];
   totals: { games: number; finished: number; aborted: number };
+}
+
+export type TournamentStatus = "RUNNING" | "PAUSED" | "FINISHED" | "CANCELLED";
+export type TournamentAction = "pause" | "resume" | "cancel";
+
+export interface TournamentPairing {
+  round: number;
+  white: string;
+  black: string;
+  /** Ausente hasta que empieza; con ella llegan los datos siguientes. */
+  gameId?: string;
+  status?: GameStatus;
+  winner?: "white" | "black" | "draw";
+  moveCount?: number;
+  pause?: GamePause;
+}
+
+export interface TournamentStanding {
+  providerId: string;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  points: number;
+}
+
+export interface Tournament {
+  id: string;
+  createdAt: string;
+  finishedAt?: string;
+  status: TournamentStatus;
+  mode: AIMode;
+  rounds: 1 | 2;
+  providerIds: string[];
+  pairings: TournamentPairing[];
+  /** De primero a último. */
+  standings: TournamentStanding[];
+  currentGameId?: string;
+  /** Ningún modelo disponible: cuándo se volverá a intentar. */
+  waitingUntil?: string;
 }
 
 export interface AIProviderInfo {
@@ -233,6 +284,12 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   NOT_YOUR_TURN: "Le toca a la IA. Espera a que mueva.",
   CANNOT_RESIGN: "La partida ya terminó.",
   GAME_ALREADY_STARTED: "Esta partida ya tiene jugadores.",
+  TOURNAMENT_NOT_FOUND: "Este torneo no existe o se borró.",
+  TOURNAMENT_IN_PROGRESS: "Ya hay un torneo en marcha. Páusalo o cancélalo antes.",
+  TOURNAMENT_NOT_RUNNING: "El torneo ya no está en marcha.",
+  TOURNAMENT_NOT_PAUSED: "El torneo ya no está en pausa.",
+  TOURNAMENT_OVER: "El torneo ya terminó.",
+  TOURNAMENT_GAME: "Esta partida la controla su torneo.",
   UNKNOWN_AI_PROVIDER: "Ese modelo ya no está disponible. Recarga la página y elige otro.",
   TOO_MANY_AI_LOOPS:
     "Ya hay demasiadas partidas IA en curso en el servidor. Espera a que termine alguna o mira una en vivo desde el historial.",
@@ -325,6 +382,26 @@ export function startVersusAI(
 
 export function resignGame(gameId: string): Promise<{ resigned: boolean }> {
   return request<{ resigned: boolean }>(`/games/${encodeURIComponent(gameId)}/resign`, { method: "POST" });
+}
+
+export function listTournaments(): Promise<{ tournaments: Tournament[] }> {
+  return request<{ tournaments: Tournament[] }>("/tournaments");
+}
+
+export function getTournament(id: string): Promise<Tournament> {
+  return request<Tournament>(`/tournaments/${encodeURIComponent(id)}`);
+}
+
+export function createTournament(providerIds: string[], rounds: 1 | 2, mode: AIMode): Promise<Tournament> {
+  return request<Tournament>("/tournaments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ providerIds, rounds, mode }),
+  });
+}
+
+export function tournamentAction(id: string, action: TournamentAction): Promise<Tournament> {
+  return request<Tournament>(`/tournaments/${encodeURIComponent(id)}/${action}`, { method: "POST" });
 }
 
 export function resumeAILoop(gameId: string): Promise<{ resumed: boolean }> {

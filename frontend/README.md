@@ -55,7 +55,10 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
 - **`/game/[id]/watch`** — espectador: el mismo tablero, sin mover piezas. Se
   puede entrar a mitad de partida.
 - **`/games`** — historial con filtros por modelo y estado, y paginación.
-- **`/stats`** — resultados por modelo, enfrentamientos directos y, aparte,
+- **`/tournaments`** — empezar un torneo y ver los anteriores.
+- **`/tournaments/[id]`** — clasificación en tabla cruzada, partidas y botones para
+  pausarlo o cancelarlo. Se actualiza cada 5 s mientras está en marcha.
+- **`/stats`** — ELO y resultados por modelo, enfrentamientos directos y, aparte,
   partidas contra personas.
 
 ## Cómo funciona el tiempo real
@@ -114,6 +117,8 @@ frontend/
 │   ├── game/[id]/page.tsx      # jugar
 │   ├── game/[id]/watch/page.tsx# espectador (solo lectura)
 │   ├── games/page.tsx          # historial
+│   ├── tournaments/page.tsx    # torneos y formulario
+│   ├── tournaments/[id]/page.tsx # un torneo
 │   ├── stats/page.tsx          # estadísticas
 │   └── globals.css             # estilos
 ├── components/
@@ -123,6 +128,7 @@ frontend/
 │   ├── ReplayControls.tsx      # botones para repasar
 │   ├── PgnLinks.tsx            # copiar y descargar PGN
 │   ├── GamesTable.tsx          # tabla de partidas
+│   ├── CrossTable.tsx          # tabla cruzada de un torneo
 │   ├── Nav.tsx                 # navegación
 │   └── board/                  # tablero: selector de vista, 3D y 2D
 └── lib/
@@ -131,6 +137,7 @@ frontend/
     ├── live.ts                 # useGameLive: WebSocket con reconexión
     ├── position.ts             # posición, destinos legales e identidad de piezas
     ├── useGame.ts              # sincronización de una partida
+    ├── useTournament.ts        # un torneo, al día
     ├── useReplay.ts            # jugada que se ve y notas anteriores
     └── useProviders.ts         # nombres de los modelos
 ```
