@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify'
 import { Chess } from 'chess.js'
 import { IllegalMoveError, deriveStatus, toState } from '../chess/gameState.js'
+import { exportPgn } from '../chess/pgn.js'
 import { AIProviderError, type ChessAIProvider } from '../ai/provider.js'
 import type { Orchestrator } from '../ai/orchestrator.js'
 import {
@@ -265,6 +266,23 @@ export function buildGameRoutes(
       if (!view) return gameNotFound(reply, request.params.id)
       const { id } = request.params
       return reply.send({ ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(id), aiWait: orchestrator.waitOf(id) })
+    })
+
+    /** Notas de todas las jugadas de IA. El estado de la partida solo lleva la última. */
+    app.get<{ Params: { id: string } }>('/games/:id/notes', async (request, reply) => {
+      const record = await store.get(request.params.id)
+      if (!record) return gameNotFound(reply, request.params.id)
+      return reply.send({ notes: record.moveReasonings ?? [] })
+    })
+
+    app.get<{ Params: { id: string } }>('/games/:id/pgn', async (request, reply) => {
+      const record = await store.get(request.params.id)
+      if (!record) return gameNotFound(reply, request.params.id)
+      const nameOf = (id: string | undefined) => (id ? (aiRegistry.get(id)?.displayName ?? id) : 'Jugador')
+      return reply
+        .type('application/x-chess-pgn; charset=utf-8')
+        .header('content-disposition', `attachment; filename="ai-chess-${record.id.slice(0, 8)}.pgn"`)
+        .send(exportPgn(record, nameOf))
     })
 
     /** Historial paginado con filtros (Etapa 5). */
