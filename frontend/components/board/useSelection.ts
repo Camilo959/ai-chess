@@ -5,7 +5,7 @@ import { useState } from "react";
 const NONE: string[] = [];
 
 /**
- * Mover en dos toques (pieza y destino) o arrastrando de una casilla a otra.
+ * Mover en dos toques (pieza y destino) o soltando la pieza en su destino.
  * Lo comparten el tablero 3D y el 2D. Al cambiar la posición se deselecciona.
  */
 export function useSelection(
@@ -27,12 +27,14 @@ export function useSelection(
   return {
     selected,
     options,
-    press(square: string | undefined) {
-      if (tryMove(square)) return;
-      setSelection(square && targets?.has(square) ? { fen, square } : null);
+    /** true si queda elegida una pieza que se puede mover. */
+    press(square: string | undefined): boolean {
+      if (tryMove(square)) return false;
+      const next = square && targets?.has(square) ? { fen, square } : null;
+      setSelection(next);
+      return next !== null;
     },
-    release(square: string | undefined) {
-      if (square !== selected) tryMove(square);
-    },
+    /** Suelta la pieza elegida. Si no puede ir ahí, sigue elegida. */
+    drop: tryMove,
   };
 }
