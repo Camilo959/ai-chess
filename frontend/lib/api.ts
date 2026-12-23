@@ -27,6 +27,24 @@ export interface GamePause {
   retryAt?: string;
 }
 
+/** La IA aún no ha contestado porque su servicio pide esperar. */
+export interface AIWait {
+  providerId: string;
+  reason: "QUOTA" | "PROVIDER";
+  until: string;
+}
+
+/** Lo que dejó la IA junto a su jugada. */
+export interface MoveNote {
+  ply?: number;
+  san: string;
+  by: "white" | "black";
+  providerId: string;
+  reasoning?: string;
+  latencyMs?: number;
+  rejected?: { code: string; answer?: string }[];
+}
+
 /** Desenlace administrativo fijado por el backend (loop IA). */
 export interface GameOutcome {
   kind: "FORFEIT" | "ABORTED";
@@ -54,8 +72,10 @@ export interface GameState {
   blackProviderId?: string;
   aiMode?: AIMode;
   pause?: GamePause;
+  lastNote?: MoveNote;
   /** No viene en las respuestas a jugadas manuales. */
   aiLoopRunning?: boolean;
+  aiWait?: AIWait;
 }
 
 /**
@@ -143,8 +163,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-/** Errores de límites (Etapa 7) con texto para el usuario en vez del mensaje técnico. */
+/** Errores del backend con texto para el usuario en vez del mensaje técnico. */
 const FRIENDLY_ERRORS: Record<string, string> = {
+  GAME_NOT_FOUND: "Esta partida no existe o se borró.",
+  ILLEGAL_MOVE: "Esa jugada no es legal en esta posición.",
+  GAME_ALREADY_OVER: "La partida ya terminó.",
+  AI_LOOP_IN_PROGRESS: "Las IAs están jugando esta partida; no se puede mover a mano.",
+  UNKNOWN_AI_PROVIDER: "Ese modelo ya no está disponible. Recarga la página y elige otro.",
   TOO_MANY_AI_LOOPS:
     "Ya hay demasiadas partidas IA en curso en el servidor. Espera a que termine alguna o mira una en vivo desde el historial.",
   GAME_PAUSED: "La partida está en pausa. Reanúdala o detenla.",

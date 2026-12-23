@@ -1,125 +1,83 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import {
-  getAIProviders,
-  listGames,
-  type AIProviderInfo,
-  type GameStatus,
-  type GameSummary,
-} from "@/lib/api";
-import { formatDate, resultLabel, STATUS_LABEL } from "@/lib/labels";
+import { useEffect, useState } from "react";
+import GamesTable from "@/components/GamesTable";
+import { listGames, type GameStatus, type GameSummary } from "@/lib/api";
+import { STATUS_LABEL } from "@/lib/labels";
+import { useProviders } from "@/lib/useProviders";
 
 const PAGE_SIZE = 20;
-const STATUS_OPTIONS: GameStatus[] = ["ACTIVE", "CHECK", "CHECKMATE", "STALEMATE", "DRAW", "FORFEIT", "ABORTED", "PAUSED"];
+const STATUS_OPTIONS = Object.keys(STATUS_LABEL) as GameStatus[];
 
-/** Historial de partidas con filtros y paginación (Etapa 5). */
+/** Historial de partidas con filtros y paginación. */
 export default function GamesHistoryPage() {
-  const [games, setGames] = useState<GameSummary[]>([]);
-  const [total, setTotal] = useState(0);
+  const { providers, nameOf } = useProviders();
+  const [page, setPage] = useState<{ games: GameSummary[]; total: number } | null>(null);
   const [offset, setOffset] = useState(0);
   const [providerId, setProviderId] = useState("");
-  const [status, setStatus] = useState("");
-  const [providers, setProviders] = useState<AIProviderInfo[]>([]);
+  const [status, setStatus] = useState<GameStatus | "">("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getAIProviders()
-      .then((r) => setProviders(r.providers))
-      .catch(() => setProviders([]));
-  }, []);
-
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const result = await listGames({
-        limit: PAGE_SIZE,
-        offset,
-        providerId: providerId || undefined,
-        status: (status || undefined) as GameStatus | undefined,
+    let stale = false; // al cambiar de filtro, ignora la respuesta del anterior
+    listGames({ limit: PAGE_SIZE, offset, providerId: providerId || undefined, status: status || undefined })
+      .then((result) => {
+        if (stale) return;
+        setPage(result);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!stale) setError(err instanceof Error ? err.message : "Error inesperado");
       });
-      setGames(result.games);
-      setTotal(result.total);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Error inesperado");
-    }
+    return () => {
+      stale = true;
+    };
   }, [offset, providerId, status]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const player = (id?: string) => (id ? id : "humano");
+  const total = page?.total ?? 0;
+  const filtered = Boolean(providerId || status);
 
   return (
-    <main className="container wide">
-      <h1>Historial de partidas</h1>
+    <main className="page">
+      <h1>Historial</h1>
 
       <div className="filters">
         <label>
-          Modelo:{" "}
+          Modelo
           <select value={providerId} onChange={(e) => { setProviderId(e.target.value); setOffset(0); }}>
-            <option value="">todos</option>
+            <option value="">Todos</option>
             {providers.map((p) => (
               <option key={p.id} value={p.id}>{p.displayName}</option>
             ))}
           </select>
         </label>
         <label>
-          Estado:{" "}
-          <select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
-            <option value="">todos</option>
+          Estado
+          <select value={status} onChange={(e) => { setStatus(e.target.value as GameStatus | ""); setOffset(0); }}>
+            <option value="">Todos</option>
             {STATUS_OPTIONS.map((s) => (
               <option key={s} value={s}>{STATUS_LABEL[s]}</option>
             ))}
           </select>
         </label>
-        <span className="loading">{total} partidas</span>
+        {page && <span className="muted">{total === 1 ? "1 partida" : `${total} partidas`}</span>}
       </div>
 
       {error && <p className="error" role="alert">{error}</p>}
+      {!page && !error && <p className="muted">Cargando partidas…</p>}
+      {page && page.games.length === 0 && (
+        <p className="muted">
+          {filtered ? "Ninguna partida coincide con estos filtros." : "Aún no hay partidas. Empieza una desde la portada."}
+        </p>
+      )}
+      {page && page.games.length > 0 && <GamesTable games={page.games} nameOf={nameOf} />}
 
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Fecha</th>
-            <th>Blancas</th>
-            <th>Negras</th>
-            <th>Resultado</th>
-            <th>Jugadas</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {games.map((g) => (
-            <tr key={g.id}>
-              <td>{formatDate(g.createdAt)}</td>
-              <td>{player(g.whiteProviderId)}</td>
-              <td>{player(g.blackProviderId)}</td>
-              <td>{resultLabel(g)}</td>
-              <td>{g.moveCount}</td>
-              <td>
-                <Link className="share" href={`/game/${g.id}/watch`}>ver →</Link>
-              </td>
-            </tr>
-          ))}
-          {games.length === 0 && !error && (
-            <tr>
-              <td colSpan={6} className="loading">Sin partidas todavía. Juega una o inicia un loop de IA.</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-
-      <div className="pager">
-        <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
-          ← anteriores
-        </button>
-        <button disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>
-          siguientes →
-        </button>
-      </div>
+      {total > PAGE_SIZE && (
+        <div className="actions">
+          <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Más recientes</button>
+          <button type="button" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Más antiguas</button>
+        </div>
+      )}
     </main>
   );
 }

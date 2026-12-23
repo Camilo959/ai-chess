@@ -1,0 +1,140 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getGame, resumeAILoop, sendMove, stopAILoop, type AIWait, type GameSnapshot } from "./api";
+import type { LiveMessage } from "./live";
+
+export function isOver(g: GameSnapshot): boolean {
+  return g.isCheckmate || g.isDraw || g.isStalemate || g.status === "FORFEIT" || g.status === "ABORTED";
+}
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : "Error inesperado");
+
+/**
+ * Motor de sincronización de una partida, compartido por jugador y espectador.
+ *
+ * Reglas del WebSocket (entrada NO confiable — el árbitro es el REST):
+ * - Versión = moveHistory.length del snapshot.
+ * - Evento con versión exactamente known+1 → se pinta directamente.
+ * - Misma versión con estado distinto → desenlace administrativo (FORFEIT/ABORTED) o pausa.
+ * - Versión <= known (eco de la propia jugada, snapshot al reconectar) → se ignora.
+ * - Salto sospechoso (> known+1, p. ej. tras una reconexión) → se pide
+ *   verificación al árbitro con GET /games/:id.
+ */
+export function useGame(gameId: string) {
+  const [game, setGame] = useState<GameSnapshot | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loopRunning, setLoopRunning] = useState(false);
+  const [wait, setWait] = useState<AIWait | null>(null);
+  const knownRef = useRef<GameSnapshot | null>(null);
+  const busyRef = useRef(false);
+  const verifyingRef = useRef(false);
+
+  const apply = useCallback((next: GameSnapshot) => {
+    knownRef.current = next;
+    setGame(next);
+    // aiLoopRunning no viene en las respuestas a jugadas manuales.
+    if (next.aiLoopRunning !== undefined) setLoopRunning(next.aiLoopRunning);
+    if (isOver(next)) setLoopRunning(false);
+    setWait(next.aiWait ?? null);
+  }, []);
+
+  // Estado inicial siempre autoritario desde GET /games/:id (el WS también
+  // envía el snapshot al conectar; el que llegue primero gana por versión).
+  useEffect(() => {
+    let stale = false;
+    knownRef.current = null;
+    setGame(null);
+    setLoadError(null);
+    setActionError(null);
+    getGame(gameId)
+      .then((g) => {
+        if (!stale) apply(g);
+      })
+      .catch((err) => {
+        if (!stale) setLoadError(errorText(err));
+      });
+    return () => {
+      stale = true;
+    };
+  }, [gameId, apply]);
+
+  const verifyWithReferee = useCallback(async () => {
+    if (verifyingRef.current) return;
+    verifyingRef.current = true;
+    try {
+      apply(await getGame(gameId));
+    } catch {
+      // El árbitro no respondió: conservamos el último estado conocido;
+      // el próximo mensaje del WS reintentará la verificación.
+    } finally {
+      verifyingRef.current = false;
+    }
+  }, [gameId, apply]);
+
+  const onLiveMessage = useCallback(
+    (msg: LiveMessage) => {
+      const incoming = msg.state;
+      if (!incoming || !Array.isArray(incoming.moveHistory)) return;
+      if (incoming.aiLoopRunning !== undefined) setLoopRunning(incoming.aiLoopRunning);
+      const known = knownRef.current;
+      if (!known) return; // el GET inicial manda
+
+      const version = incoming.moveHistory.length;
+      const knownVersion = known.moveHistory.length;
+      if (version === knownVersion && incoming.status !== known.status) return apply(incoming);
+      if (version === knownVersion) setWait(incoming.aiWait ?? null);
+      if (version <= knownVersion) return;
+      if (version === knownVersion + 1) apply(incoming);
+      else void verifyWithReferee();
+    },
+    [apply, verifyWithReferee],
+  );
+
+  /** Envía la jugada (SAN o UCI) al árbitro; el backend la difunde a los espectadores. */
+  const makeMove = useCallback(
+    async (move: string): Promise<boolean> => {
+      const known = knownRef.current;
+      if (!known || busyRef.current) return false;
+      busyRef.current = true;
+      setBusy(true);
+      setActionError(null);
+      try {
+        apply(await sendMove(known.id, move));
+        return true;
+      } catch (err) {
+        setActionError(errorText(err));
+        return false;
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    },
+    [apply],
+  );
+
+  /** Termina la partida IA; el desenlace ABORTED llega por el WS. */
+  const stop = useCallback(async () => {
+    setActionError(null);
+    try {
+      await stopAILoop(gameId);
+      setLoopRunning(false);
+    } catch (err) {
+      setActionError(errorText(err));
+    }
+  }, [gameId]);
+
+  /** Reanuda la partida en pausa; el nuevo estado llega por el WS. */
+  const resume = useCallback(async () => {
+    setActionError(null);
+    try {
+      await resumeAILoop(gameId);
+    } catch (err) {
+      setActionError(errorText(err));
+    }
+  }, [gameId]);
+
+  return { game, loadError, actionError, busy, loopRunning, wait, makeMove, onLiveMessage, stop, resume };
+}
