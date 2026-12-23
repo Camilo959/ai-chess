@@ -16,18 +16,35 @@ cosa y hace otra.
 | 12. Humano vs IA | Elegir color y rival, rendirse, estadísticas aparte | Hecha |
 | 13. Torneos y ELO | Liga que continúa sola cuando vuelve la cuota | Hecha |
 | 14. Login y API keys propias | GitHub; límite diario; claves cifradas; cada partida es de quien la crea | Hecha |
-| 15. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Más adelante: por ahora, solo en local |
+| 15. Identidad | Nombre, icono, icono de carga, imagen para compartir, banner y README en la raíz | Siguiente |
+| 16. Persona contra persona | Enlace de invitación, un dueño por color, abandono | Pendiente |
+| 17. Tu IA contra la de otra persona | Modelo y estrategia por persona, cada clave solo en su lado, clasificación aparte | Pendiente |
+| 18. Preparar la publicación | Privacidad, condiciones, uso de claves y borrado de cuenta | Pendiente |
+| 19. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Más adelante: por ahora, solo en local |
+
+## Por decidir
+
+- **Etapa 15:** el nombre. "AI Chess" vale, pero es muy genérico.
+- **Etapa 16:** reloj o sin él; qué pasa si alguien se va; si la persona invitada
+  necesita cuenta.
+- **Etapa 17:** largo máximo de la estrategia y si el rival la ve antes, al final o
+  nunca; qué pasa si solo uno de los dos tiene clave propia.
 
 ## Cosas que no se deben olvidar
 
-- **Etapa 15:** añadir el dominio definitivo en la app de GitHub y en Supabase
+- **Etapas 16 y 17:** hoy una partida tiene un solo dueño (`ownerId`), del que salen
+  los permisos, el límite diario y las claves. Harán falta dos, uno por color.
+- **Etapa 17:** la estrategia la escribe una persona y llega al modelo: hay que
+  limitarla y tratarla como texto ajeno, no como una orden del árbitro.
+
+- **Etapa 19:** añadir el dominio definitivo en la app de GitHub y en Supabase
   (pasos 1 y 3 de [login.md](login.md)).
-- **Etapa 15:** los torneos solo avanzan con el backend encendido. Un plan que lo
+- **Etapa 19:** los torneos solo avanzan con el backend encendido. Un plan que lo
   duerma sin visitas (el gratuito de Render, por ejemplo) los detendría.
-- **Etapa 15:** el paquete `stockfish` ocupa 196 MB instalado, aunque solo se usan
+- **Etapa 19:** el paquete `stockfish` ocupa 196 MB instalado, aunque solo se usan
   2 MB; conviene borrar el resto en la imagen. Con poca CPU, cada jugada tardará
   hasta 3 s en analizarse.
-- **Etapa 15:** `vitest` 3 tiene avisos de seguridad (solo afecta al desarrollo);
+- **Etapa 19:** `vitest` 3 tiene avisos de seguridad (solo afecta al desarrollo);
   arreglarlo exige pasar a la versión 5.
 
 ## Ideas para más adelante
