@@ -30,6 +30,7 @@ blanco y negro, con roble, nogal y metal en los tableros.
   modelos descargados ni licencias de terceros.
 - La pieza se eleva, se desliza y se posa en unos 250 ms. La capturada se encoge
   en su casilla.
+- La pieza sostenida flota sobre el tablero, pegada al puntero, y deja su sombra.
 - Cámara fija e inclinada, con una vista casi cenital opcional.
 - Solo se dibuja cuando algo cambia, y la densidad de píxeles se limita a 2.
 - Tablero 2D para equipos sin WebGL y para quien lo prefiera.

@@ -16,7 +16,7 @@ cosa y hace otra.
 | 12. Humano vs IA | Elegir color y rival, rendirse, estadísticas aparte | Hecha |
 | 13. Torneos y ELO | Liga que continúa sola cuando vuelve la cuota | Hecha |
 | 14. Login y API keys propias | GitHub; límite diario; claves cifradas; cada partida es de quien la crea | Hecha |
-| 15. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Al final |
+| 15. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Más adelante: por ahora, solo en local |
 
 ## Cosas que no se deben olvidar
 
