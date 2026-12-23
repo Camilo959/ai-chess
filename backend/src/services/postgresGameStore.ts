@@ -17,6 +17,7 @@ import type {
   ListGamesResult,
   MoveReasoning,
   StatsOptions,
+  VersusHumans,
 } from '../types.js'
 
 /**
@@ -121,6 +122,8 @@ export class PostgresGameStore implements GameStore {
 
   async stats(options: StatsOptions = {}): Promise<GameStats> {
     const mode = options.mode ?? null
+    // La clasificación solo usa partidas entre IAs: contra personas depende de quién juegue.
+    const betweenAIs = this.sql`white_provider_id is not null and black_provider_id is not null and (${mode}::text is null or ai_mode = ${mode})`
 
     // Una fila por (provider, lado); agregamos en JS: pocas filas y queda claro.
     const providerRows = (await this.sql`
@@ -133,7 +136,7 @@ export class PostgresGameStore implements GameStore {
              avg(case when winner is not null then jsonb_array_length(moves) end) as avg_moves
       from games,
            lateral (values (white_provider_id, 'white'), (black_provider_id, 'black')) as sides(side_provider, side)
-      where side_provider is not null and (${mode}::text is null or ai_mode = ${mode})
+      where ${betweenAIs}
       group by side_provider
       order by games desc
     `) as unknown as Array<{
@@ -154,7 +157,7 @@ export class PostgresGameStore implements GameStore {
              avg((note->'usage'->>'promptTokens')::numeric + (note->'usage'->>'completionTokens')::numeric) as avg_tokens,
              sum((select count(*) from jsonb_array_elements(coalesce(note->'rejected', '[]')) r where r->>'code' = 'ILLEGAL_MOVE'))::int as illegal
       from games, lateral jsonb_array_elements(move_reasonings) as note
-      where note->>'latencyMs' is not null and (${mode}::text is null or ai_mode = ${mode})
+      where note->>'latencyMs' is not null and ${betweenAIs}
       group by 1
     `) as unknown as Array<{
       provider_id: string
@@ -172,7 +175,7 @@ export class PostgresGameStore implements GameStore {
              sum((analysis->side->>'blunders')::int)::int as blunders
       from games,
            lateral (values (white_provider_id, 'white'), (black_provider_id, 'black')) as sides(side_provider, side)
-      where side_provider is not null and analysis is not null and (${mode}::text is null or ai_mode = ${mode})
+      where analysis is not null and ${betweenAIs}
       group by side_provider
     `) as unknown as Array<{ provider_id: string; moves: number; accuracy_sum: string; mistakes: number; blunders: number }>
 
@@ -181,7 +184,7 @@ export class PostgresGameStore implements GameStore {
       select case when outcome->>'loser' = 'white' then white_provider_id else black_provider_id end as provider_id,
              sum((select count(*) from jsonb_array_elements(coalesce(outcome->'rejected', '[]')) r where r->>'code' = 'ILLEGAL_MOVE'))::int as illegal
       from games
-      where outcome->>'kind' = 'FORFEIT' and (${mode}::text is null or ai_mode = ${mode})
+      where outcome->>'kind' = 'FORFEIT' and ${betweenAIs}
       group by 1
     `) as unknown as Array<{ provider_id: string | null; illegal: number }>
 
@@ -191,8 +194,7 @@ export class PostgresGameStore implements GameStore {
              sum(case when winner = 'black' then 1 else 0 end)::int as black_wins,
              sum(case when winner = 'draw' then 1 else 0 end)::int as draws
       from games
-      where winner is not null and white_provider_id is not null and black_provider_id is not null
-        and (${mode}::text is null or ai_mode = ${mode})
+      where winner is not null and ${betweenAIs}
       group by white_provider_id, black_provider_id
       order by count(*) desc -- Postgres no admite alias dentro de expresiones del ORDER BY
     `) as unknown as Array<{
@@ -208,8 +210,20 @@ export class PostgresGameStore implements GameStore {
              sum(case when winner is not null then 1 else 0 end)::int as finished,
              sum(case when outcome->>'kind' = 'ABORTED' then 1 else 0 end)::int as aborted
       from games
-      where ${mode}::text is null or ai_mode = ${mode}
+      where ${betweenAIs}
     `) as unknown as Array<{ games: number; finished: number; aborted: number }>
+
+    const versusHumans = (await this.sql`
+      select coalesce(white_provider_id, black_provider_id) as "providerId",
+             count(*)::int as games,
+             count(*) filter (where winner = case when white_provider_id is null then 'black' else 'white' end)::int as wins,
+             count(*) filter (where winner = case when white_provider_id is null then 'white' else 'black' end)::int as losses,
+             count(*) filter (where winner = 'draw')::int as draws
+      from games
+      where (white_provider_id is null) <> (black_provider_id is null) and (${mode}::text is null or ai_mode = ${mode})
+      group by 1
+      order by games desc
+    `) as unknown as VersusHumans[]
 
     const telemetryOf = (providerId: string) => {
       const notes = noteRows.find((n) => n.provider_id === providerId)
@@ -245,6 +259,7 @@ export class PostgresGameStore implements GameStore {
         blackWins: r.black_wins,
         draws: r.draws,
       })),
+      versusHumans: [...versusHumans],
       totals: {
         games: totalsRows[0]?.games ?? 0,
         finished: totalsRows[0]?.finished ?? 0,

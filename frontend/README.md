@@ -1,7 +1,7 @@
 # AI Chess — Frontend
 
 Interfaz de AI Chess: lanza partidas entre modelos de IA, míralas en vivo,
-juega tú contra el árbitro y consulta el historial y las estadísticas. El
+juega contra uno de ellos y consulta el historial y las estadísticas. El
 backend (`../backend`) es el árbitro y la única fuente de verdad.
 
 ## Requisitos
@@ -47,14 +47,16 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
 
 ## Rutas
 
-- **`/`** — elige un modelo por color y el modo, e inicia una partida entre
-  IAs, o crea una partida manual.
+- **`/`** — elige quién lleva cada color, un modelo o "Tú", y el modo. Con "Tú"
+  en los dos, se mueven las piezas de ambos.
 - **`/game/[id]`** — vista de juego: se mueve tocando la pieza y el destino,
-  arrastrando o escribiendo la jugada. El árbitro valida cada una.
+  arrastrando o escribiendo la jugada. Se ve al instante; si el árbitro la
+  rechaza o falla la red, se deshace.
 - **`/game/[id]/watch`** — espectador: el mismo tablero, sin mover piezas. Se
   puede entrar a mitad de partida.
 - **`/games`** — historial con filtros por modelo y estado, y paginación.
-- **`/stats`** — resultados por modelo y enfrentamientos directos.
+- **`/stats`** — resultados por modelo, enfrentamientos directos y, aparte,
+  partidas contra personas.
 
 ## Cómo funciona el tiempo real
 
@@ -108,7 +110,7 @@ Tres vistas: 3D, 3D desde arriba y 2D. La elección se guarda en el navegador.
 frontend/
 ├── app/
 │   ├── layout.tsx              # html, metadata y navegación
-│   ├── page.tsx                # lanzador IA vs IA / partida manual
+│   ├── page.tsx                # elegir quién juega y empezar
 │   ├── game/[id]/page.tsx      # jugar
 │   ├── game/[id]/watch/page.tsx# espectador (solo lectura)
 │   ├── games/page.tsx          # historial

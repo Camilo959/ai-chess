@@ -1,6 +1,4 @@
-import type { FastifyInstance } from 'fastify'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildApp } from '../src/app.js'
 import { buildAIRegistry } from '../src/ai/registry.js'
 import { OpenAICompatibleProvider } from '../src/ai/openaiCompatible.js'
 import { providerConfigs } from '../src/ai/providers.config.js'
@@ -221,82 +219,3 @@ describe('registro por configuración', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Endpoint POST /games/:id/ai-move (con fetch mockeado vía registro inyectado)
-// ---------------------------------------------------------------------------
-
-describe('POST /games/:id/ai-move', () => {
-  function appWithFetch(fetchImpl: typeof fetch, timeoutMs?: number): FastifyInstance {
-    return buildApp({
-      aiRegistry: buildAIRegistry([TEST_CFG], { fetchImpl, timeoutMs }),
-    })
-  }
-
-  async function createGame(app: FastifyInstance): Promise<string> {
-    const res = await app.inject({ method: 'POST', url: '/games' })
-    return res.json().id
-  }
-
-  it('aplica la jugada válida de la IA y devuelve el snapshot', async () => {
-    const app = appWithFetch(vi.fn(async () => toolCallResponse('e4')) as unknown as typeof fetch)
-    const id = await createGame(app)
-
-    const res = await app.inject({
-      method: 'POST',
-      url: `/games/${id}/ai-move`,
-      payload: { providerId: 'test-ai' },
-    })
-
-    expect(res.statusCode).toBe(200)
-    const body = res.json()
-    expect(body.moveHistory).toEqual(['e4'])
-    expect(body.turn).toBe('b')
-  })
-
-  it('rechaza con 502 AI_ILLEGAL_MOVE y deja el tablero intacto', async () => {
-    const app = appWithFetch(vi.fn(async () => toolCallResponse('Ke2')) as unknown as typeof fetch)
-    const id = await createGame(app)
-
-    const res = await app.inject({
-      method: 'POST',
-      url: `/games/${id}/ai-move`,
-      payload: { providerId: 'test-ai' },
-    })
-
-    expect(res.statusCode).toBe(502)
-    expect(res.json().error).toBe('AI_ILLEGAL_MOVE')
-
-    const state = await app.inject({ method: 'GET', url: `/games/${id}` })
-    expect(state.json().moveHistory).toEqual([])
-    expect(state.json().fen).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')
-  })
-
-  it('devuelve 504 AI_TIMEOUT cuando el proveedor no responde', async () => {
-    const app = appWithFetch(hangingFetch as unknown as typeof fetch, 40)
-    const id = await createGame(app)
-
-    const res = await app.inject({
-      method: 'POST',
-      url: `/games/${id}/ai-move`,
-      payload: { providerId: 'test-ai' },
-    })
-
-    expect(res.statusCode).toBe(504)
-    expect(res.json().error).toBe('AI_TIMEOUT')
-  })
-
-  it('404 UNKNOWN_AI_PROVIDER con la lista de configurados', async () => {
-    const app = appWithFetch(vi.fn() as unknown as typeof fetch)
-    const id = await createGame(app)
-
-    const res = await app.inject({
-      method: 'POST',
-      url: `/games/${id}/ai-move`,
-      payload: { providerId: 'no-existe' },
-    })
-
-    expect(res.statusCode).toBe(404)
-    expect(res.json().error).toBe('UNKNOWN_AI_PROVIDER')
-    expect(res.json().message).toContain('test-ai')
-  })
-})

@@ -128,7 +128,6 @@ describe('fallos del servicio: nadie pierde la partida', () => {
 
     // En pausa no se puede jugar a mano ni arrancar otra vez con otros modelos.
     expect((await post(app, `/games/${id}/move`, { move: 'd4' })).json().error).toBe('GAME_PAUSED')
-    expect((await post(app, `/games/${id}/ai-move`, { providerId: 'w' })).json().error).toBe('GAME_PAUSED')
     expect((await post(app, `/games/${id}/start-ai-loop`, PAIR)).json().error).toBe('GAME_PAUSED')
 
     expect((await post(app, `/games/${id}/resume-ai-loop`)).statusCode).toBe(202)

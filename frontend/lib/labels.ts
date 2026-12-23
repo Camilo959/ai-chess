@@ -8,6 +8,7 @@ export const STATUS_LABEL: Record<GameStatus, string> = {
   DRAW: "Tablas",
   FORFEIT: "Derrota por jugadas imposibles",
   ADJUDICATED: "Decidida por Stockfish",
+  RESIGNED: "Abandono",
   ABORTED: "Partida detenida",
   PAUSED: "En pausa",
 };
@@ -18,8 +19,8 @@ export const MODE_LABEL: Record<AIMode, string> = {
 };
 
 export const MODE_HELP: Record<AIMode, string> = {
-  guided: "Cada IA recibe las jugadas legales y elige una.",
-  unguided: "Solo ven la posición. Si una propone tres jugadas imposibles seguidas, pierde.",
+  guided: "Recibe las jugadas legales y elige una.",
+  unguided: "Solo ve la posición. Si propone tres jugadas imposibles seguidas, pierde.",
 };
 
 /** Signos habituales en las planillas de ajedrez. */

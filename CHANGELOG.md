@@ -7,6 +7,38 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 12] — 2026-12-22
+
+### Añadido
+
+- **Jugar contra una IA**: en la portada, "Tú" es una opción más para cada color.
+  El tablero se gira si llevas negras y puedes rendirte (estado `RESIGNED`).
+- La IA explica sus jugadas durante la partida; Stockfish calla hasta el final.
+- Tabla "Contra personas" en las estadísticas.
+- `POST /games/:id/start-vs-ai` y `POST /games/:id/resign`. 131 tests (16 nuevos).
+
+### Cambiado
+
+- La clasificación, la precisión y los totales solo cuentan partidas entre IAs.
+- Tu jugada se ve al instante, sin esperar al backend. Si falla, se deshace.
+- Una partida con jugadores asignados ya no admite otros
+  (409 `GAME_ALREADY_STARTED`), y nadie puede mover por la IA (409 `NOT_YOUR_TURN`).
+- Al terminar cualquier partida se completa el análisis que faltara.
+
+### Corregido
+
+- En móvil, las páginas con tablas se podían desplazar hacia un hueco vacío.
+
+### Eliminado
+
+- `POST /games/:id/ai-move` (temporal desde la Etapa 3) y
+  `RATE_AI_MOVES_PER_MINUTE`.
+
+### Verificación real
+
+- Dos partidas cortas contra las APIs y Supabase, una con cada color. 2 peticiones
+  por modelo. Se borraron al terminar.
+
 ## [Etapa 11] — 2026-12-22
 
 ### Añadido

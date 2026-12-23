@@ -160,6 +160,37 @@ export default function StatsPage() {
           </div>
         </section>
       )}
+
+      {stats && stats.versusHumans.length > 0 && (
+        <section className="recent">
+          <h2>Contra personas</h2>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Modelo</th>
+                  <th className="num">Partidas</th>
+                  <th className="num">Ganadas</th>
+                  <th className="num">Tablas</th>
+                  <th className="num">Perdidas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.versusHumans.map((v) => (
+                  <tr key={v.providerId}>
+                    <td className="strong">{nameOf(v.providerId)}</td>
+                    <td className="num">{v.games}</td>
+                    <td className="num">{v.wins}</td>
+                    <td className="num">{v.draws}</td>
+                    <td className="num">{v.losses}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted table-note">No cuentan en las tablas anteriores: dependen de quién juegue.</p>
+        </section>
+      )}
     </main>
   );
 }

@@ -9,7 +9,7 @@ const MODE = { guided: 'con lista de jugadas', unguided: 'sin lista de jugadas' 
 function termination(record: GameRecord): string {
   if (record.outcome?.kind === 'FORFEIT') return 'rules infraction'
   if (record.outcome?.kind === 'ADJUDICATED') return 'adjudication'
-  if (record.outcome) return 'abandoned'
+  if (record.outcome?.kind === 'ABORTED') return 'abandoned'
   return record.winner ? 'normal' : 'unterminated'
 }
 

@@ -60,6 +60,13 @@ try {
   g2.finishedAt = new Date().toISOString()
   await store.save(g2)
 
+  // 3) persona (negras) contra IA: aparte de la clasificación
+  const before = await store.stats()
+  const g3 = await store.create()
+  created.push(g3.id)
+  await store.save({ ...g3, whiteProviderId: 'gemini', aiMode: 'guided', lastStatus: 'RESIGNED', winner: 'white' })
+  const after = await store.stats()
+
   // verificaciones
   const got = await store.get(g1.id)
   const ok = (cond: boolean, msg: string) => {
@@ -89,6 +96,9 @@ try {
   const gem = stats.byProvider.find((p) => p.providerId === 'gemini')
   ok(gem !== undefined && gem.games >= 2, `stats gemini games: ${gem?.games}`)
   ok(stats.totals.finished >= 1, `stats finished: ${stats.totals.finished}`)
+  const [was, now] = [before, after].map((s) => s.versusHumans.find((v) => v.providerId === 'gemini'))
+  ok(now?.wins === (was?.wins ?? 0) + 1 && now.games === (was?.games ?? 0) + 1, `contra personas: ${JSON.stringify(now)}`)
+  ok(JSON.stringify([after.byProvider, after.totals]) === JSON.stringify([before.byProvider, before.totals]), 'la partida contra una persona no toca la clasificación')
   const free = (await store.stats({ mode: 'unguided' })).byProvider.find((p) => p.providerId === 'gemini')
   ok(free !== undefined && free.analyzedMoves >= 1 && free.accuracy > 0 && free.blunders >= 1, `precisión por modelo: ${free?.accuracy}`)
   ok(list.games.find((s) => s.id === g1.id)?.moveCount === 5, 'list cuenta las jugadas')

@@ -62,19 +62,21 @@ describe('stats(): agregados por provider', () => {
     await seedFinishedGame(store, 'groq', 'gemini', 'white') // groq pierde
     await seedFinishedGame(store, 'gemini', 'groq', 'draw')
     await seedForfeit(store, 'gemini', 'groq', 'white') // gemini pierde por forfeit
-    await store.create() // en curso: no cuenta como terminada
+    const live = await store.create() // en curso: no cuenta como terminada
+    await store.save({ ...live, whiteProviderId: 'gemini', blackProviderId: 'groq' })
+    await store.create() // sin IAs: no cuenta
 
     const stats = await store.stats()
     const gem = stats.byProvider.find((p) => p.providerId === 'gemini')!
     const grq = stats.byProvider.find((p) => p.providerId === 'groq')!
 
-    expect(gem.games).toBe(4)
+    expect(gem.games).toBe(5)
     expect(gem.wins).toBe(0)
     expect(gem.draws).toBe(1)
     expect(gem.losses).toBe(3)
     expect(gem.forfeits).toBe(1)
 
-    expect(grq.games).toBe(4)
+    expect(grq.games).toBe(5)
     expect(grq.wins).toBe(3) // mate como negras + mate como blancas + forfeit del rival
     expect(grq.forfeits).toBe(0) // el que hizo forfeit fue gemini
 

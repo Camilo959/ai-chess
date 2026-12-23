@@ -2,7 +2,9 @@ import { AIProviderError, type ChessAIProvider, type ChessAIMoveInput } from './
 import {
   applyMoveToGame,
   clearGamePause,
+  aiToMove,
   getGameView,
+  humanSide,
   setGameOutcome,
   setGamePause,
 } from '../services/gameService.js'
@@ -69,9 +71,10 @@ function loopOptionsFromEnv(overrides?: Partial<LoopOptions>): LoopOptions {
   }
 }
 
+/** Con un solo provider, el otro bando lo lleva una persona. */
 export interface StartLoopInput {
-  whiteProviderId: string
-  blackProviderId: string
+  whiteProviderId?: string
+  blackProviderId?: string
   /** Por defecto 'guided'. */
   mode?: AIMode
 }
@@ -86,11 +89,15 @@ interface Logger {
   error: (msg: string) => void
 }
 
+type StoppedBy = 'manual' | 'shutdown' | 'resign'
+
 interface RunningLoop {
   abort: AbortController
-  /** Quién lo cortó: 'manual' termina la partida; 'shutdown' la deja en pausa. */
-  stoppedBy?: 'manual' | 'shutdown'
+  /** Quién lo cortó: 'manual' termina la partida, 'shutdown' la deja en pausa y 'resign' lo resuelve resign(). */
+  stoppedBy?: StoppedBy
   startedAt: number
+  /** Contra una persona dura un turno: no ocupa cupo, ni hace pausas, ni valora. */
+  vsHuman: boolean
   /** Espera en curso por cuota o caída del proveedor. */
   wait?: AIWait
   /** Promesa del loop en curso (para esperar su cierre en el apagado). */
@@ -139,6 +146,9 @@ export function createOrchestrator(deps: {
         message: `Game "${gameId}" is paused. Resume it with POST /games/${gameId}/resume-ai-loop.`,
       }
     }
+    if (!running.has(gameId) && !isOver(record) && (record.whiteProviderId || record.blackProviderId)) {
+      return { ok: false, status: 409, code: 'GAME_ALREADY_STARTED', message: `Game "${gameId}" already has its players.` }
+    }
     return launch(gameId, record, input, async () => {
       // La partida queda etiquetada con sus providers (para historial/stats).
       record.whiteProviderId = input.whiteProviderId
@@ -152,33 +162,50 @@ export function createOrchestrator(deps: {
   async function resume(gameId: string): Promise<StartLoopResult> {
     const record = await store.get(gameId)
     if (!record) return gameNotFound(gameId)
-    if (!record.pause || !record.whiteProviderId || !record.blackProviderId) {
+    if (!record.pause) {
       return { ok: false, status: 409, code: 'GAME_NOT_PAUSED', message: `Game "${gameId}" is not paused.` }
     }
-    const { whiteProviderId, blackProviderId } = record
-    return launch(gameId, record, { whiteProviderId, blackProviderId }, async () => {
+    return launch(gameId, record, record, async () => {
       const state = await clearGamePause(store, gameId)
       if (state) await publishBestEffort(gameId, state)
     })
   }
 
-  /** Comprobaciones y arranque comunes a start y resume. `prepare` persiste el cambio. */
+  /** La persona ya movió: contesta la IA. Sin efecto en partidas sin IA o terminadas. */
+  async function reply(gameId: string): Promise<void> {
+    const record = await store.get(gameId)
+    if (record && humanSide(record)) await launch(gameId, record, record, async () => {})
+  }
+
+  /** Se rinde la persona que juega contra una IA. false si no es una partida así o ya terminó. */
+  async function resign(gameId: string): Promise<boolean> {
+    const record = await store.get(gameId)
+    if (!record || !humanSide(record) || isOver(record)) return false
+    const loop = running.get(gameId)
+    if (loop) {
+      cut(gameId, 'resign')
+      await loop.done
+      // La IA pudo terminar la partida justo antes del corte.
+      const after = await store.get(gameId)
+      if (!after || isOver(after)) return false
+    }
+    await finishWith(gameId, { kind: 'RESIGNED', loser: humanSide(record), reason: 'resigned' })
+    return true
+  }
+
+  /** Comprobaciones y arranque comunes a start, resume y reply. `prepare` persiste el cambio. */
   async function launch(
     gameId: string,
     record: GameRecord,
     input: StartLoopInput,
     prepare: () => Promise<void>,
   ): Promise<StartLoopResult> {
-    const white = registry.get(input.whiteProviderId)
-    if (!white) {
-      return providerNotFound(input.whiteProviderId, 'white')
-    }
-    const black = registry.get(input.blackProviderId)
-    if (!black) {
-      return providerNotFound(input.blackProviderId, 'black')
-    }
+    const white = input.whiteProviderId ? registry.get(input.whiteProviderId) : undefined
+    if (input.whiteProviderId && !white) return providerNotFound(input.whiteProviderId, 'white')
+    const black = input.blackProviderId ? registry.get(input.blackProviderId) : undefined
+    if (input.blackProviderId && !black) return providerNotFound(input.blackProviderId, 'black')
 
-    if (record.outcome || replayGame(record.moves).isGameOver()) {
+    if (isOver(record)) {
       return {
         ok: false,
         status: 400,
@@ -196,18 +223,20 @@ export function createOrchestrator(deps: {
       }
     }
 
-    if (running.size >= options.maxConcurrent) {
+    const vsHuman = !white || !black
+    const aiGames = [...running.values()].filter((loop) => !loop.vsHuman).length
+    if (!vsHuman && aiGames >= options.maxConcurrent) {
       return {
         ok: false,
         status: 429,
         code: 'TOO_MANY_AI_LOOPS',
-        message: `The server is already running ${running.size} AI games (max ${options.maxConcurrent}). Try again when one finishes.`,
+        message: `The server is already running ${aiGames} AI games (max ${options.maxConcurrent}). Try again when one finishes.`,
       }
     }
 
     // Reserva el cupo ANTES de cualquier await: dos starts simultáneos no
     // pueden superar maxConcurrent ni arrancar dos loops sobre la misma partida.
-    const loop: RunningLoop = { abort: new AbortController(), startedAt: Date.now() }
+    const loop: RunningLoop = { abort: new AbortController(), startedAt: Date.now(), vsHuman }
     running.set(gameId, loop)
 
     try {
@@ -216,8 +245,12 @@ export function createOrchestrator(deps: {
       running.delete(gameId)
       throw err
     }
+    if (!aiToMove(input, record.moves.length)) {
+      running.delete(gameId) // empieza la persona: reply() lanzará el turno de la IA
+      return { ok: true }
+    }
 
-    log.info(`[ai-loop] start game=${gameId} white=${white.id} black=${black.id}`)
+    log.info(`[ai-loop] start game=${gameId} white=${white?.id ?? 'human'} black=${black?.id ?? 'human'}`)
 
     // Fire-and-forget: el loop nunca lanza hacia afuera.
     loop.done = runLoop(gameId, white, black, loop).catch((err) => {
@@ -232,7 +265,7 @@ export function createOrchestrator(deps: {
     return cut(gameId, 'manual')
   }
 
-  function cut(gameId: string, by: 'manual' | 'shutdown'): boolean {
+  function cut(gameId: string, by: StoppedBy): boolean {
     const loop = running.get(gameId)
     if (!loop) return false
     loop.stoppedBy ??= by
@@ -258,9 +291,9 @@ export function createOrchestrator(deps: {
   }
 
   /**
-   * Al arrancar el servidor ningún loop está vivo: toda partida IA que quedó
-   * en curso (ACTIVE/CHECK con providers) es huérfana de un proceso anterior
-   * que murió sin avisar → en pausa. Devuelve cuántas eran.
+   * Al arrancar el servidor ningún loop está vivo: toda partida en curso
+   * (ACTIVE/CHECK) en la que le toca a una IA es huérfana de un proceso anterior
+   * que murió sin avisar → en pausa. Si le toca a una persona, puede seguir.
    */
   async function recoverOrphans(): Promise<number> {
     const orphans: string[] = []
@@ -268,7 +301,7 @@ export function createOrchestrator(deps: {
       for (let offset = 0; ; offset += 100) {
         const page = await store.list({ status, limit: 100, offset })
         for (const g of page.games) {
-          if (g.whiteProviderId && g.blackProviderId && !running.has(g.id)) orphans.push(g.id)
+          if (aiToMove(g, g.moveCount) && !running.has(g.id)) orphans.push(g.id)
         }
         if (offset + 100 >= page.total) break
       }
@@ -280,7 +313,7 @@ export function createOrchestrator(deps: {
     return orphans.length
   }
 
-  async function runLoop(gameId: string, white: ChessAIProvider, black: ChessAIProvider, loop: RunningLoop): Promise<void> {
+  async function runLoop(gameId: string, white: ChessAIProvider | undefined, black: ChessAIProvider | undefined, loop: RunningLoop): Promise<void> {
     try {
       while (!loop.abort.signal.aborted) {
         const view = await getGameView(store, gameId)
@@ -288,7 +321,7 @@ export function createOrchestrator(deps: {
         if (view.record.outcome || view.game.isGameOver()) break // el estado final ya se publicó al aplicarlo
 
         // Solo se llega aquí sin Stockfish: con él, el tope ya se decidió tras la última jugada.
-        if (view.record.moves.length >= options.maxMoves) {
+        if (!loop.vsHuman && view.record.moves.length >= options.maxMoves) {
           await finishWith(gameId, { kind: 'ABORTED', reason: `move limit reached (${options.maxMoves} moves)` })
           break
         }
@@ -300,6 +333,7 @@ export function createOrchestrator(deps: {
         const isWhite = view.game.turn() === 'w'
         const color: 'white' | 'black' = isWhite ? 'white' : 'black'
         const provider = isWhite ? white : black
+        if (!provider) break
 
         const input: ChessAIMoveInput = {
           fen: view.game.fen(),
@@ -335,10 +369,17 @@ export function createOrchestrator(deps: {
         }
         if (!state) break
 
+        // Contra una persona no se valora (sería una pista) y el turno acaba aquí. Se libera
+        // antes de difundir: puede contestar en cuanto vea la jugada.
+        if (loop.vsHuman) running.delete(gameId)
         await publishBestEffort(gameId, state)
+        const over = state.isCheckmate || state.isStalemate || state.isDraw
+        if (loop.vsHuman) {
+          if (over) analyseInBackground(gameId)
+          break
+        }
         // La valoración aprovecha la pausa entre jugadas.
         const [analysis] = await Promise.all([analyse(gameId, loop.abort.signal), sleep(options.delayMs, loop.abort.signal)])
-        const over = state.isCheckmate || state.isStalemate || state.isDraw
         const verdict = analysis && !over && !loop.abort.signal.aborted && adjudicate(analysis.evals, options.maxMoves)
         if (verdict) {
           const reason = verdict.rule === 'ADVANTAGE' ? 'decisive advantage' : `move limit reached (${options.maxMoves} moves)`
@@ -353,16 +394,22 @@ export function createOrchestrator(deps: {
         if (view && !view.record.outcome && !view.game.isGameOver()) {
           if (loop.stoppedBy === 'manual') {
             await finishWith(gameId, { kind: 'ABORTED', reason: 'stopped manually' })
-          } else {
+          } else if (loop.stoppedBy === 'shutdown' && aiToMove(view.record, view.record.moves.length)) {
             const paused = await setGamePause(store, gameId, { reason: 'RESTART', at: new Date().toISOString() })
             if (paused) await publishBestEffort(gameId, paused)
           }
         }
       }
     } finally {
-      running.delete(gameId)
+      if (running.get(gameId) === loop) running.delete(gameId)
       log.info(`[ai-loop] end game=${gameId}`)
     }
+  }
+
+  /** Analiza una partida terminada sin hacer esperar a nadie, y va difundiendo el avance. */
+  function analyseInBackground(gameId: string): void {
+    const report = () => void publishCurrent(gameId).catch((err) => log.warn(`[analysis] announce failed game=${gameId}: ${err}`))
+    void analyst?.update(gameId, report).then(report)
   }
 
   /** Pone al día la valoración y la difunde. undefined sin motor, si falla o si se corta el loop. */
@@ -497,6 +544,7 @@ export function createOrchestrator(deps: {
     if (state) {
       log.warn(`[ai-loop] game=${gameId} ${outcome.kind}: ${outcome.reason}`)
       await publishBestEffort(gameId, state)
+      analyseInBackground(gameId) // completa lo que quedara sin valorar
     }
   }
 
@@ -504,7 +552,8 @@ export function createOrchestrator(deps: {
   async function publishBestEffort(gameId: string, state: GameState): Promise<void> {
     try {
       const over = Boolean(state.outcome) || state.isCheckmate || state.isStalemate || state.isDraw
-      await publisher.publish(gameId, { ...state, aiLoopRunning: !over && !state.pause, aiWait: waitOf(gameId) })
+      const aiThinks = !over && !state.pause && Boolean(state.turn === 'w' ? state.whiteProviderId : state.blackProviderId)
+      await publisher.publish(gameId, { ...state, aiLoopRunning: aiThinks, aiWait: waitOf(gameId) })
     } catch (err) {
       log.warn(`[ai-loop] publish failed (game continues) game=${gameId}: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -523,7 +572,7 @@ export function createOrchestrator(deps: {
     }
   }
 
-  return { start, resume, stop, abandonPaused, stopAll, recoverOrphans, isRunning, waitOf, options }
+  return { start, resume, reply, resign, stop, abandonPaused, analyseInBackground, stopAll, recoverOrphans, isRunning, waitOf, options }
 }
 
 export type Orchestrator = ReturnType<typeof createOrchestrator>
@@ -531,6 +580,10 @@ export type Orchestrator = ReturnType<typeof createOrchestrator>
 function addUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
   if (!a || !b) return a ?? b
   return { promptTokens: a.promptTokens + b.promptTokens, completionTokens: a.completionTokens + b.completionTokens }
+}
+
+function isOver(record: GameRecord): boolean {
+  return Boolean(record.outcome) || replayGame(record.moves).isGameOver()
 }
 
 const ABORTED = Symbol('aborted')

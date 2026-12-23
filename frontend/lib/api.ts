@@ -15,6 +15,7 @@ export type GameStatus =
   | "FORFEIT"
   | "ABORTED"
   | "ADJUDICATED"
+  | "RESIGNED"
   | "PAUSED";
 
 /** guided: las IAs reciben la lista de jugadas legales. unguided: no. */
@@ -52,9 +53,9 @@ export interface MoveNote {
   rejected?: RejectedAttempt[];
 }
 
-/** Desenlace administrativo fijado por el backend (loop IA). */
+/** Desenlace que no se decide sobre el tablero. */
 export interface GameOutcome {
-  kind: "FORFEIT" | "ABORTED" | "ADJUDICATED";
+  kind: "FORFEIT" | "ABORTED" | "ADJUDICATED" | "RESIGNED";
   loser?: "white" | "black";
   /** En ADJUDICATED: lo que decidió Stockfish y por qué regla. */
   winner?: "white" | "black" | "draw";
@@ -109,14 +110,14 @@ export interface GameState {
   isStalemate: boolean;
   legalMoves: string[];
   moveHistory: string[];
-  /** Modelos de IA de cada bando (partidas IA-vs-IA). */
+  /** Modelo de IA de cada bando. Con uno solo, el otro lo lleva una persona. */
   whiteProviderId?: string;
   blackProviderId?: string;
   aiMode?: AIMode;
   pause?: GamePause;
   lastNote?: MoveNote;
   analysis?: GameAnalysis;
-  /** No viene en las respuestas a jugadas manuales. */
+  /** Hay una IA pensando su jugada. */
   aiLoopRunning?: boolean;
   aiWait?: AIWait;
 }
@@ -168,9 +169,20 @@ export interface HeadToHeadStats {
   draws: number;
 }
 
+/** Resultados de un modelo contra personas, desde el lado del modelo. */
+export interface VersusHumans {
+  providerId: string;
+  games: number;
+  wins: number;
+  losses: number;
+  draws: number;
+}
+
+/** Todo sobre partidas entre IAs, salvo versusHumans. */
 export interface GameStats {
   byProvider: ProviderStats[];
   headToHead: HeadToHeadStats[];
+  versusHumans: VersusHumans[];
   totals: { games: number; finished: number; aborted: number };
 }
 
@@ -217,7 +229,10 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   ILLEGAL_MOVE: "Esa jugada no es legal en esta posición.",
   GAME_ALREADY_OVER: "La partida ya terminó.",
   ANALYSIS_UNAVAILABLE: "Este servidor no tiene Stockfish activado.",
-  AI_LOOP_IN_PROGRESS: "Las IAs están jugando esta partida; no se puede mover a mano.",
+  AI_LOOP_IN_PROGRESS: "Le toca a la IA. Espera a que mueva.",
+  NOT_YOUR_TURN: "Le toca a la IA. Espera a que mueva.",
+  CANNOT_RESIGN: "La partida ya terminó.",
+  GAME_ALREADY_STARTED: "Esta partida ya tiene jugadores.",
   UNKNOWN_AI_PROVIDER: "Ese modelo ya no está disponible. Recarga la página y elige otro.",
   TOO_MANY_AI_LOOPS:
     "Ya hay demasiadas partidas IA en curso en el servidor. Espera a que termine alguna o mira una en vivo desde el historial.",
@@ -292,6 +307,24 @@ export function startAILoop(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ whiteProviderId, blackProviderId, mode }),
   });
+}
+
+/** Una persona contra una IA. Si la IA lleva blancas, empieza a pensar ya. */
+export function startVersusAI(
+  gameId: string,
+  providerId: string,
+  humanColor: "white" | "black",
+  mode: AIMode,
+): Promise<{ started: boolean }> {
+  return request<{ started: boolean }>(`/games/${encodeURIComponent(gameId)}/start-vs-ai`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ providerId, humanColor, mode }),
+  });
+}
+
+export function resignGame(gameId: string): Promise<{ resigned: boolean }> {
+  return request<{ resigned: boolean }>(`/games/${encodeURIComponent(gameId)}/resign`, { method: "POST" });
 }
 
 export function resumeAILoop(gameId: string): Promise<{ resumed: boolean }> {
