@@ -7,6 +7,52 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 8] — 2026-12-22
+
+La base para comparar modelos: nadie pierde por falta de cuota y cada jugada de
+IA deja datos.
+
+### Añadido
+
+- **Pausa y reanudación**: estado `PAUSED` cuando se agota la cuota, falla el
+  proveedor o se reinicia el backend. `POST /games/:id/resume-ai-loop` y botón
+  en la partida. Los límites cortos (hasta `AI_LOOP_MAX_WAIT_MS`, 90 s) se
+  esperan sin pausar.
+- **Dos modos**: con o sin lista de jugadas legales (`mode` en
+  `start-ai-loop`). `GET /stats?mode=` los separa.
+- **Telemetría por jugada**: número de jugada, latencia, tokens e intentos
+  rechazados, con medias por modelo en las estadísticas.
+- **5 modelos**: se suman GPT-OSS 20B, Qwen 3.8 27B y Gemini 3.1 Flash-Lite.
+- Carpeta `docs/` con plan, reglas, decisiones, cuotas y diseño.
+- 94 tests (23 nuevos).
+
+### Cambiado
+
+- Los razonamientos se piden en español.
+- Las partidas en curso al reiniciar quedan en pausa en vez de `ABORTED`.
+- El porcentaje de victorias se calcula sobre partidas con resultado.
+- A los modelos ya no se les envían las cabeceras vacías del PGN.
+
+### Corregido
+
+- **Los razonamientos no se guardaban en Postgres** desde la Etapa 5: se añadían
+  a una copia de la partida que se descartaba. El almacén en memoria compartía
+  el objeto y los tests no lo veían; ahora devuelve copias, como la BD.
+- Quedarse sin cuota o una caída del proveedor contaba como derrota del modelo.
+- En modo sin lista, escribir una jugada correcta de otra forma ("Qh4" por
+  "Qh4#") no cuenta como ilegal.
+- Los errores del proveedor ya no muestran el id de la organización.
+
+### Base de datos
+
+- Columnas `ai_mode` y `pause` en `games`. Aplicar con
+  `npx tsx scripts/migrate-db.ts`.
+
+### Verificación real
+
+- Tres partidas cortas contra las APIs y Supabase, una de ellas apagada a mitad
+  y reanudada. Se borraron al terminar.
+
 ## [Mantenimiento] — 2026-12-21
 
 ### Seguridad
@@ -111,7 +157,7 @@ head-to-head) son queries naturales; 500MB gratis; auth gratis para la Etapa 7.
 - `GameRecord` ampliado: `whiteProviderId`/`blackProviderId` (los fija
   `start-ai-loop`), `lastStatus`, `winner`, `finishedAt` y
   `moveReasonings` — **el razonamiento de cada jugada de IA ahora se
-  persiste** (antes se descartaba; alimentará el replay de la Etapa 8).
+  persiste** (antes se descartaba; alimentará el replay).
   `gameService` fija winner/finishedAt en mates, tablas y desenlaces.
 - Endpoints: `GET /games` (historial paginado con filtros), `GET /stats`,
   `GET /ai-providers`. Scripts: `scripts/migrate-db.ts` (aplica schema) y
@@ -338,15 +384,6 @@ Núcleo del backend: motor de ajedrez arbitrado, sin IA ni tiempo real.
   inmutabilidad ante ilegales, store en memoria.
 - `README.md` del backend con endpoints, errores y decisiones de diseño.
 
-## Pendiente / próximas etapas (roadmap reordenado tras la Etapa 7)
+## Próximas etapas
 
-- **Etapa 8 — Replay paso a paso + exportar PGN** (consume los razonamientos
-  persistidos en la 5).
-- **Etapa 9 — Login** (Supabase Auth); partidas asociadas a usuario.
-- **Etapa 10 — API keys por usuario (BYO)**: cifradas en BD, usadas solo por
-  el backend. Requiere la 9.
-- **Etapa 11 — Torneos y ELO**.
-- **Etapa 12 — Deploy** (Vercel + Railway/Render con 1 instancia + Supabase).
-  Antes: que no cualquiera con el enlace pueda detener una partida IA.
-- Ideas: chat/presencia de espectadores (sobre el mismo WebSocket), análisis
-  post-partida, humano-vs-IA, aperturas ECO.
+Ver [docs/plan.md](docs/plan.md).
