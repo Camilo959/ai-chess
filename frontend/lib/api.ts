@@ -14,6 +14,7 @@ export type GameStatus =
   | "DRAW"
   | "FORFEIT"
   | "ABORTED"
+  | "ADJUDICATED"
   | "PAUSED";
 
 /** guided: las IAs reciben la lista de jugadas legales. unguided: no. */
@@ -53,12 +54,45 @@ export interface MoveNote {
 
 /** Desenlace administrativo fijado por el backend (loop IA). */
 export interface GameOutcome {
-  kind: "FORFEIT" | "ABORTED";
+  kind: "FORFEIT" | "ABORTED" | "ADJUDICATED";
   loser?: "white" | "black";
+  /** En ADJUDICATED: lo que decidió Stockfish y por qué regla. */
+  winner?: "white" | "black" | "draw";
+  rule?: "ADVANTAGE" | "MOVE_LIMIT";
   reason: string;
   at: string;
   /** En FORFEIT: los intentos rechazados que costaron la partida. */
   rejected?: RejectedAttempt[];
+}
+
+export type MoveQuality = "inaccuracy" | "mistake" | "blunder";
+
+/** Valoración de Stockfish, siempre desde el lado de las blancas. */
+export interface PositionEval {
+  /** Centipeones. Ausente si hay mate forzado. */
+  cp?: number;
+  /** Jugadas hasta el mate: positivo si lo dan las blancas. 0: ya es mate. */
+  mate?: number;
+  best?: string;
+  /** Probabilidad (0 a 100) de que ganen las blancas. */
+  chances: number;
+  /** Solo si la jugada que llevó a esta posición fue un error. */
+  quality?: MoveQuality;
+}
+
+export interface SideAnalysis {
+  moves: number;
+  accuracy: number;
+  inaccuracies: number;
+  mistakes: number;
+  blunders: number;
+}
+
+export interface GameAnalysis {
+  /** evals[n] es la posición tras n jugadas. Puede ir por detrás de la partida. */
+  evals: PositionEval[];
+  white: SideAnalysis;
+  black: SideAnalysis;
 }
 
 /** Estado de la partida que devuelve el backend (subconjunto que usa la UI). */
@@ -81,6 +115,7 @@ export interface GameState {
   aiMode?: AIMode;
   pause?: GamePause;
   lastNote?: MoveNote;
+  analysis?: GameAnalysis;
   /** No viene en las respuestas a jugadas manuales. */
   aiLoopRunning?: boolean;
   aiWait?: AIWait;
@@ -118,6 +153,11 @@ export interface ProviderStats {
   avgLatencyMs: number;
   avgTokens: number;
   illegalAttempts: number;
+  /** Jugadas analizadas por Stockfish; base de los tres datos siguientes. */
+  analyzedMoves: number;
+  accuracy: number;
+  mistakes: number;
+  blunders: number;
 }
 
 export interface HeadToHeadStats {
@@ -176,6 +216,7 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   GAME_NOT_FOUND: "Esta partida no existe o se borró.",
   ILLEGAL_MOVE: "Esa jugada no es legal en esta posición.",
   GAME_ALREADY_OVER: "La partida ya terminó.",
+  ANALYSIS_UNAVAILABLE: "Este servidor no tiene Stockfish activado.",
   AI_LOOP_IN_PROGRESS: "Las IAs están jugando esta partida; no se puede mover a mano.",
   UNKNOWN_AI_PROVIDER: "Ese modelo ya no está disponible. Recarga la página y elige otro.",
   TOO_MANY_AI_LOOPS:
@@ -195,6 +236,11 @@ export function getGame(id: string): Promise<GameState> {
 
 export function getNotes(id: string): Promise<{ notes: MoveNote[] }> {
   return request<{ notes: MoveNote[] }>(`/games/${encodeURIComponent(id)}/notes`);
+}
+
+/** Pide analizar una partida terminada; el avance llega por el WebSocket. */
+export function requestAnalysis(id: string): Promise<{ analyzing: boolean }> {
+  return request<{ analyzing: boolean }>(`/games/${encodeURIComponent(id)}/analysis`, { method: "POST" });
 }
 
 export function pgnUrl(id: string): string {

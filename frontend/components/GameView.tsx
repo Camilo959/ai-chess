@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import Advantage from "./Advantage";
 import Board from "./board/Board";
 import PgnLinks from "./PgnLinks";
 import ReplayControls from "./ReplayControls";
@@ -47,6 +48,13 @@ function resultText(game: GameSnapshot, nameOf: (id: string | undefined, human?:
     const proposed = illegalMoves(game.outcome?.rejected);
     return `Gana ${winner}: ${loser} agotó sus intentos sin dar una jugada válida.${proposed && ` Propuso ${proposed}.`}`;
   }
+  if (game.outcome?.kind === "ADJUDICATED") {
+    const { winner, rule } = game.outcome;
+    const result = winner === "draw" ? "Tablas" : `Gana ${winner === "white" ? white : black}`;
+    return rule === "ADVANTAGE"
+      ? `${result} por decisión de Stockfish: mantuvo una ventaja de 10 peones o más.`
+      : `${result} por decisión de Stockfish, al llegar al máximo de jugadas.`;
+  }
   if (game.status === "ABORTED") {
     const reason = game.outcome?.reason ?? "";
     if (reason.startsWith("move limit")) return "Terminada sin resultado: llegó al máximo de jugadas.";
@@ -77,7 +85,7 @@ function MoveInput({ busy, onSubmit }: { busy: boolean; onSubmit: (move: string)
  * ninguno publica. readOnly desactiva mover piezas.
  */
 export default function GameView({ gameId, readOnly }: { gameId: string; readOnly: boolean }) {
-  const { game, loadError, actionError, busy, loopRunning, wait, makeMove, onLiveMessage, stop, resume } = useGame(gameId);
+  const { game, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resume, analyse } = useGame(gameId);
   const liveStatus = useGameLive(gameId, onLiveMessage);
   const { nameOf } = useProviders();
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
@@ -117,6 +125,10 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
     else void makeMove(from + to);
   };
 
+  const analysis = game.analysis;
+  const analyzed = analysis?.evals.length ?? 0;
+  const fullyAnalyzed = analyzed === total + 1;
+
   const player = (color: "w" | "b", id: string | undefined) => {
     const onTurn = !over && !game.pause && game.turn === color;
     let activity = "";
@@ -125,11 +137,16 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
         ? `${wait.reason === "QUOTA" ? "Espera cuota" : "Reintenta la conexión"} hasta las ${formatTime(wait.until)}`
         : "Pensando";
     } else if (onTurn) activity = "Le toca mover";
+    else if (over && fullyAnalyzed && analysis) {
+      const { moves: played, accuracy, blunders } = color === "w" ? analysis.white : analysis.black;
+      const errors = blunders === 1 ? "1 error grave" : `${blunders || "sin"} errores graves`;
+      if (played) activity = `Precisión ${Math.round(accuracy)} %, ${errors}`;
+    }
     return (
       <div className="player" data-turn={onTurn || undefined}>
         <span className="swatch" data-color={color} aria-hidden="true" />
         <span className="player-name">{nameOf(id, color === "w" ? "Blancas" : "Negras")}</span>
-        {!over && !game.pause && <span className="player-activity">{activity}</span>}
+        {(activity || (!over && !game.pause)) && <span className="player-activity">{activity}</span>}
       </div>
     );
   };
@@ -194,8 +211,8 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
           {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
 
-        <ScoreSheet moves={game.moveHistory} ply={ply} onSelect={go} />
-        {total > 0 && <PgnLinks gameId={gameId} />}
+        {analysis && total > 0 && <Advantage analysis={analysis} moves={game.moveHistory} ply={ply} live={!over} onSelect={go} />}
+        <ScoreSheet moves={game.moveHistory} evals={analysis?.evals} ply={ply} onSelect={go} />
 
         {reviewing && past.failed && <p className="muted">No se pudieron cargar los razonamientos.</p>}
         {note && (note.reasoning || attempts > 0) && (
@@ -216,9 +233,15 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
           {game.pause && !over && <button type="button" className="primary" onClick={resume}>Reanudar</button>}
           {(loopRunning || game.pause) && !over && <button type="button" onClick={stop}>Detener partida</button>}
           {over && <Link className="button primary" href="/">Nueva partida</Link>}
+          {over && total > 0 && !fullyAnalyzed && (
+            <button type="button" disabled={analyzing} onClick={analyse}>
+              {analyzing ? `Analizando ${Math.max(0, analyzed - 1)} de ${total}` : "Analizar con Stockfish"}
+            </button>
+          )}
           {!readOnly && <Link href={`/game/${gameId}/watch`}>Vista de espectador</Link>}
           {readOnly && !isAIGame && !over && <Link href={`/game/${gameId}`}>Jugar esta partida</Link>}
         </div>
+        {total > 0 && <PgnLinks gameId={gameId} />}
       </aside>
     </main>
   );

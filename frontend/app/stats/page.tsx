@@ -14,7 +14,12 @@ function winRate(p: ProviderStats): string {
   return decided === 0 ? "—" : `${Math.round((p.wins / decided) * 100)} %`;
 }
 
-/** Resultados y telemetría por modelo, separables por modo de juego. */
+/** Errores graves cada 100 jugadas: así se comparan modelos con distinto número de partidas. */
+function blunderRate(p: ProviderStats): string {
+  return p.analyzedMoves === 0 ? "—" : decimal((p.blunders / p.analyzedMoves) * 100);
+}
+
+/** Resultados, calidad de juego y telemetría por modelo, separables por modo. */
 export default function StatsPage() {
   const { nameOf } = useProviders();
   const [stats, setStats] = useState<GameStats | null>(null);
@@ -63,6 +68,7 @@ export default function StatsPage() {
       {stats && stats.byProvider.length === 0 && <p className="muted">Aún no hay partidas entre IAs de este tipo.</p>}
 
       {stats && stats.byProvider.length > 0 && (
+        <>
         <div className="table-scroll">
           <table className="table">
             <thead>
@@ -73,9 +79,6 @@ export default function StatsPage() {
                 <th className="num">Tablas</th>
                 <th className="num">Perdidas</th>
                 <th className="num">Victorias</th>
-                <th className="num">Jugadas imposibles</th>
-                <th className="num">Segundos por jugada</th>
-                <th className="num">Tokens por jugada</th>
               </tr>
             </thead>
             <tbody>
@@ -87,14 +90,45 @@ export default function StatsPage() {
                   <td className="num">{p.draws}</td>
                   <td className="num">{p.losses}</td>
                   <td className="num strong">{winRate(p)}</td>
-                  <td className="num">{p.illegalAttempts}</td>
-                  <td className="num">{p.aiMoves ? decimal(p.avgLatencyMs / 1000) : "—"}</td>
-                  <td className="num">{p.avgTokens ? p.avgTokens.toLocaleString("es") : "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+
+        <section className="recent">
+          <h2>Cómo juegan</h2>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Modelo</th>
+                  <th className="num">Precisión</th>
+                  <th className="num">Errores graves cada 100 jugadas</th>
+                  <th className="num">Jugadas imposibles</th>
+                  <th className="num">Segundos por jugada</th>
+                  <th className="num">Tokens por jugada</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.byProvider.map((p) => (
+                  <tr key={p.providerId}>
+                    <td className="strong">{nameOf(p.providerId)}</td>
+                    <td className="num strong">{p.analyzedMoves ? `${decimal(p.accuracy)} %` : "—"}</td>
+                    <td className="num">{blunderRate(p)}</td>
+                    <td className="num">{p.illegalAttempts}</td>
+                    <td className="num">{p.aiMoves ? decimal(p.avgLatencyMs / 1000) : "—"}</td>
+                    <td className="num">{p.avgTokens ? p.avgTokens.toLocaleString("es") : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted table-note">
+            Precisión y errores graves según Stockfish, en partidas analizadas. 100 % es jugar siempre como él.
+          </p>
+        </section>
+        </>
       )}
 
       {stats && stats.headToHead.length > 0 && (
