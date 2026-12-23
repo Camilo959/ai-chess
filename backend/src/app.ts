@@ -5,6 +5,8 @@ import Fastify, { type FastifyError, type FastifyInstance } from 'fastify'
 import { buildAIRegistry } from './ai/registry.js'
 import type { ChessAIProvider } from './ai/provider.js'
 import { createOrchestrator, type Orchestrator } from './ai/orchestrator.js'
+import { createAnalyst } from './engine/analyst.js'
+import type { Engine } from './engine/stockfish.js'
 import { buildGameRoutes } from './routes/games.routes.js'
 import { InMemoryGameStore, type GameStore } from './services/gameStore.js'
 import { PostgresGameStore } from './services/postgresGameStore.js'
@@ -27,6 +29,8 @@ export interface BuildAppOptions {
   hub?: GameHub
   /** Orquestador del loop IA-vs-IA. Por defecto, publica en el hub. */
   orchestrator?: Orchestrator
+  /** Motor que valora las partidas. Sin él no hay análisis ni partidas decididas por ventaja. */
+  engine?: Engine
   /** Logger de Fastify. Apagado por defecto para no ensuciar la salida de tests. */
   logger?: boolean
   /** Origen permitido en CORS: cadena, lista o true para reflejar cualquiera. */
@@ -62,15 +66,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const store = options.store ?? createStore()
   const aiRegistry = options.aiRegistry ?? buildAIRegistry()
   const hub = options.hub ?? new GameHub()
+  const analyst = options.engine && createAnalyst({ store, engine: options.engine, log: app.log })
   const orchestrator =
     options.orchestrator ??
-    createOrchestrator({ store, registry: aiRegistry, publisher: hub, log: app.log })
+    createOrchestrator({ store, registry: aiRegistry, publisher: hub, analyst, log: app.log })
 
   hub.startHeartbeat()
   app.addHook('onClose', async () => {
     hub.stopHeartbeat()
     // Cada partida IA viva queda guardada en pausa antes de que el proceso termine.
     await orchestrator.stopAll()
+    options.engine?.close()
   })
 
   if (options.recoverOrphans) {
@@ -97,7 +103,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }),
   })
   app.register(websocket)
-  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, limits))
+  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, limits, analyst))
   app.register(buildLiveRoutes(store, hub, orchestrator))
 
   app.setErrorHandler((error: FastifyError, _request, reply) => {

@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ChessAIProvider } from '../src/ai/provider.js'
 import { buildApp } from '../src/app.js'
+import { analyse } from '../src/engine/analysis.js'
 import { applyMoveToGame, setGameOutcome } from '../src/services/gameService.js'
 import { InMemoryGameStore } from '../src/services/gameStore.js'
 import type { GameRecord } from '../src/types.js'
@@ -76,7 +77,14 @@ describe('GET /games/:id/pgn', () => {
     expect(read.getHeaders().UTCTime).toMatch(/^\d{2}:\d{2}:\d{2}$/)
   })
 
-  it('distingue derrota por jugadas inválidas, partida detenida y partida en curso', async () => {
+  it('añade la valoración de Stockfish junto al razonamiento', async () => {
+    const id = await seed([['f3', 'Raro.'], ['e5'], ['g4'], ['Qh4#']])
+    await store.saveAnalysis(id, analyse([{ cp: 30 }, { cp: -64 }, { cp: -70 }, { mate: -1 }, { mate: 0 }]))
+    const { body } = await get(`/games/${id}/pgn`)
+    expect(body).toContain('1. f3 {[%eval -0.64] Raro.} e5 {[%eval -0.70]} 2. g4 {[%eval #-1]} Qh4# 0-1')
+  })
+
+  it('distingue derrota por jugadas inválidas, decidida, detenida y en curso', async () => {
     const tags = async (id: string) => {
       const { body } = await get(`/games/${id}/pgn`)
       return [/\[Result "(.*)"\]/.exec(body)?.[1], /\[Termination "(.*)"\]/.exec(body)?.[1]]
@@ -86,6 +94,10 @@ describe('GET /games/:id/pgn', () => {
     const forfeit = await seed([['e4']])
     await setGameOutcome(store, forfeit, { kind: 'FORFEIT', loser: 'black', reason: 'x', at })
     expect(await tags(forfeit)).toEqual(['1-0', 'rules infraction'])
+
+    const adjudicated = await seed([['e4']])
+    await setGameOutcome(store, adjudicated, { kind: 'ADJUDICATED', winner: 'draw', rule: 'MOVE_LIMIT', reason: 'x', at })
+    expect(await tags(adjudicated)).toEqual(['1/2-1/2', 'adjudication'])
 
     const aborted = await seed([['e4']])
     await setGameOutcome(store, aborted, { kind: 'ABORTED', reason: 'x', at })

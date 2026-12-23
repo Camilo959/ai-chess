@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
-  GameOutcome,
+  GameAnalysis,
   GameRecord,
   GameStats,
   GameStatus,
@@ -8,6 +8,7 @@ import type {
   ListGamesOptions,
   ProviderStats,
   ListGamesResult,
+  SideAnalysis,
   StatsOptions,
 } from '../types.js'
 
@@ -20,6 +21,8 @@ import type {
  * - save(record): persiste un registro obtenido con create()/get() tras
  *   modificarlo (p. ej. al añadir una jugada a `moves`). Sin save(), los
  *   cambios se pierden: create() y get() devuelven copias.
+ * - saveAnalysis(id, analysis): escritura aparte, porque Stockfish termina
+ *   cuando la partida quizá ya avanzó y un save() pisaría la última jugada.
  * - list(options): historial paginado con filtros.
  * - stats(): agregados para la página de estadísticas.
  *
@@ -30,6 +33,7 @@ export interface GameStore {
   create(): Promise<GameRecord>
   get(id: string): Promise<GameRecord | undefined>
   save(record: GameRecord): Promise<void>
+  saveAnalysis(id: string, analysis: GameAnalysis): Promise<void>
   list(options?: ListGamesOptions): Promise<ListGamesResult>
   stats(options?: StatsOptions): Promise<GameStats>
 }
@@ -57,7 +61,12 @@ export class InMemoryGameStore implements GameStore {
   }
 
   async save(record: GameRecord): Promise<void> {
-    this.games.set(record.id, structuredClone(record))
+    this.games.set(record.id, { ...structuredClone(record), analysis: this.games.get(record.id)?.analysis })
+  }
+
+  async saveAnalysis(id: string, analysis: GameAnalysis): Promise<void> {
+    const game = this.games.get(id)
+    if (game) game.analysis = structuredClone(analysis)
   }
 
   async list(options: ListGamesOptions = {}): Promise<ListGamesResult> {
@@ -138,6 +147,11 @@ function recordStatus(g: GameRecord): GameStatus {
   return g.outcome?.kind ?? g.lastStatus ?? 'ACTIVE'
 }
 
+/** Bandos que llevó un modelo: los dos si jugó contra sí mismo. */
+function sidesOf(g: GameRecord, providerId: string): ('white' | 'black')[] {
+  return (['white', 'black'] as const).filter((s) => (s === 'white' ? g.whiteProviderId : g.blackProviderId) === providerId)
+}
+
 /** winner/losses/draws/forfeits/avgMoves de un provider sobre los records. */
 function providerAggregates(games: GameRecord[], providerId: string): ProviderStats {
   const mine = games.filter((g) => g.whiteProviderId === providerId || g.blackProviderId === providerId)
@@ -162,6 +176,9 @@ function providerAggregates(games: GameRecord[], providerId: string): ProviderSt
     ...notes.flatMap((n) => n.rejected ?? []),
     ...finished.filter((g) => g.outcome?.loser === side(g)).flatMap((g) => g.outcome?.rejected ?? []),
   ]
+  const sides = mine.flatMap((g) => (g.analysis ? sidesOf(g, providerId).map((s) => g.analysis![s]) : []))
+  const total = (pick: (s: SideAnalysis) => number) => sides.reduce((sum, s) => sum + pick(s), 0)
+  const analyzedMoves = total((s) => s.moves)
   const average = (values: number[]) => (values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : 0)
 
   return {
@@ -169,6 +186,10 @@ function providerAggregates(games: GameRecord[], providerId: string): ProviderSt
     avgLatencyMs: average(notes.map((n) => n.latencyMs!)),
     avgTokens: average(notes.filter((n) => n.usage).map((n) => n.usage!.promptTokens + n.usage!.completionTokens)),
     illegalAttempts: rejected.filter((r) => r.code === 'ILLEGAL_MOVE').length,
+    analyzedMoves,
+    accuracy: analyzedMoves ? Math.round((total((s) => s.accuracy * s.moves) / analyzedMoves) * 10) / 10 : 0,
+    mistakes: total((s) => s.mistakes),
+    blunders: total((s) => s.blunders),
     providerId,
     games: mine.length,
     wins,

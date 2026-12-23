@@ -84,6 +84,12 @@ durante una partida en directo, se queda donde está hasta volver al final.
 - **PGN**: copiar o descargar, con los razonamientos como comentarios. Copiar
   necesita HTTPS o `localhost`.
 
+## Análisis
+
+La gráfica de ventaja, los signos de la planilla (`?!` imprecisión, `?` error,
+`??` error grave) y la precisión salen de `analysis`, que calcula el backend con
+Stockfish. El frontend no repite ninguna fórmula.
+
 ## El tablero
 
 Tres vistas: 3D, 3D desde arriba y 2D. La elección se guarda en el navegador.
@@ -111,6 +117,7 @@ frontend/
 ├── components/
 │   ├── GameView.tsx            # partida: jugador y espectador
 │   ├── ScoreSheet.tsx          # planilla de jugadas
+│   ├── Advantage.tsx           # gráfica de ventaja y opinión de Stockfish
 │   ├── ReplayControls.tsx      # botones para repasar
 │   ├── PgnLinks.tsx            # copiar y descargar PGN
 │   ├── GamesTable.tsx          # tabla de partidas

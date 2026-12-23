@@ -1,5 +1,7 @@
 "use client";
 
+import { moveLabel } from "@/lib/labels";
+
 const ICONS = {
   first: "M4.5 4h1.8v12H4.5zM14.5 4l1.4 1.4-4.6 4.6 4.6 4.6-1.4 1.4-6-6z",
   back: "M12.5 4l1.4 1.4L9.3 10l4.6 4.6-1.4 1.4-6-6z",
@@ -8,11 +10,6 @@ const ICONS = {
   next: "M7.5 4L6.1 5.4l4.6 4.6-4.6 4.6L7.5 16l6-6z",
   last: "M13.7 4h1.8v12h-1.8zM5.5 4L4.1 5.4l4.6 4.6-4.6 4.6L5.5 16l6-6z",
 };
-
-function moveLabel(moves: string[], ply: number): string {
-  if (ply === 0) return "Inicio";
-  return `${Math.ceil(ply / 2)}${ply % 2 ? "." : "…"} ${moves[ply - 1]}`;
-}
 
 /** Botones para repasar la partida. También funcionan las flechas del teclado. */
 export default function ReplayControls({

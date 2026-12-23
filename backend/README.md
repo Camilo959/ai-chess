@@ -71,8 +71,8 @@ latencia, tokens e intentos rechazados.
 
 ### `GET /games/:id/pgn` — descargar en PGN
 
-Con los nombres de los modelos, el resultado y los razonamientos como
-comentarios. Se abre en cualquier programa de ajedrez.
+Con los nombres de los modelos, el resultado y, como comentarios, los
+razonamientos y la valoración de Stockfish (`[%eval]`). Se abre en cualquier programa de ajedrez.
 
 ### Formato de respuesta (crear, mover y consultar devuelven lo mismo)
 
@@ -108,6 +108,8 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 409  | `LOOP_ALREADY_RUNNING`| Ya hay un loop para esa partida                  |
 | 409  | `GAME_PAUSED`        | La partida IA está en pausa: hay que reanudarla o detenerla |
 | 409  | `GAME_NOT_PAUSED`    | Se intentó reanudar una partida que no está en pausa |
+| 409  | `GAME_NOT_OVER`      | Se pidió analizar una partida que se está jugando |
+| 503  | `ANALYSIS_UNAVAILABLE` | Stockfish está apagado (`ENGINE_NODES=0`)      |
 | 429  | `AI_RATE_LIMITED`    | El proveedor de IA rechazó la petición por cuota  |
 | 502  | `AI_REQUEST_FAILED`  | Red/HTTP/ falta la API key del proveedor          |
 | 502  | `AI_EMPTY_RESPONSE` / `AI_MALFORMED_RESPONSE` | El modelo no respondió algo utilizable |
@@ -144,14 +146,42 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
 - **Pausas**: si falla el servicio (cuota, red, timeout) la partida espera y, si
   no se recupera, queda `PAUSED` y se puede reanudar. Detalle en
   [docs/cuotas.md](../docs/cuotas.md).
-- **Salvaguardas**: tope de jugadas (`AI_LOOP_MAX_MOVES`, 150 plies) y de
-  tiempo (`AI_LOOP_MAX_DURATION_MS`, 30 min) → **ABORTED** con `reason`.
+- **Decisión de Stockfish**: con 10 peones o más de ventaja durante 6 jugadas
+  seguidas, o al llegar al tope (`AI_LOOP_MAX_MOVES`, 150 jugadas), la partida
+  acaba como **ADJUDICATED** con ganador o tablas. Ver
+  [Análisis](#análisis-con-stockfish-etapa-11).
+- **Salvaguardas**: tope de tiempo (`AI_LOOP_MAX_DURATION_MS`, 30 min), y de
+  jugadas si Stockfish está apagado → **ABORTED** con `reason`, sin resultado.
 - **Difusión best-effort**: cada jugada aplicada (IA o manual) se publica
   a los espectadores por WebSocket (ver abajo). Si falla, se loguea y la
   partida continúa — el árbitro es la fuente de verdad, no el canal.
 - Variables del loop en `.env`: `AI_LOOP_DELAY_MS` (2500),
   `AI_LOOP_MAX_MOVES` (150), `AI_LOOP_MAX_DURATION_MS` (1800000),
   `AI_LOOP_MAX_ATTEMPTS` (3), `AI_LOOP_MAX_WAIT_MS` (90000).
+
+## Análisis con Stockfish (Etapa 11)
+
+El backend abre [Stockfish](https://github.com/nmrugg/stockfish.js) (GPL-3.0,
+paquete `stockfish`) como proceso aparte y habla con él por el protocolo UCI. No
+gasta cuota de IA.
+
+- **Partidas entre IAs**: valora cada jugada en la pausa entre turnos.
+- **Partidas manuales**: se analizan solas al terminar.
+- **Partidas antiguas**: `POST /games/:id/analysis` → 202. Solo si ya terminaron
+  (si no, 409 `GAME_NOT_OVER`).
+
+`GET /games/:id` y el WebSocket incluyen `analysis`: `evals` (la posición tras
+cada jugada: centipeones o mate desde el lado de las blancas, mejor jugada,
+probabilidad de victoria y si fue un error) y el resumen de `white` y `black`.
+
+- **Precisión y errores**: con las
+  [fórmulas de Lichess](https://lichess.org/page/accuracy). La precisión de una
+  partida es la media de sus jugadas, así que no coincide exactamente con la suya.
+- **Coste**: cerca de 1 s de CPU por jugada (`ENGINE_NODES`, 250000, con un
+  máximo de 3 s) y unos 115 MB de memoria. Se cierra tras 5 min sin uso.
+  `ENGINE_NODES=0` lo apaga.
+- Se guarda con `saveAnalysis()`, aparte de la partida: Stockfish puede acabar
+  cuando ya hay otra jugada, y un `save()` la borraría.
 
 ## Límites y robustez (Etapa 7)
 
@@ -163,6 +193,7 @@ de API de los modelos.
 | Loops IA simultáneos en el servidor | 429 `TOO_MANY_AI_LOOPS` | `AI_LOOP_MAX_CONCURRENT` (3) |
 | `POST /start-ai-loop` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
 | `POST /ai-move` por IP | 429 `RATE_LIMITED` | `RATE_AI_MOVES_PER_MINUTE` (10/min) |
+| `POST /analysis` por IP | 429 `RATE_LIMITED` | `RATE_ANALYSES_PER_HOUR` (20/h) |
 | `POST /games` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
 | `POST /move` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
 
@@ -257,7 +288,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 100 tests):
+Cobertura (Vitest, 119 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -283,6 +314,8 @@ Cobertura (Vitest, 100 tests):
   modos con o sin lista de jugadas.
 - `tests/replay.test.ts` — notas por jugada y exportación a PGN, leída de vuelta
   con chess.js.
+- `tests/engine.test.ts` — análisis, partidas decididas y Stockfish real con muy
+  pocos nodos.
 - `tests/robustness.test.ts` — límites, apagado ordenado, partidas huérfanas y
   errores de cliente.
 
@@ -311,6 +344,10 @@ backend/
 │   │   ├── rateLimit.ts       # interpreta los 429 de cada proveedor
 │   │   ├── registry.ts        # registro id → provider desde la config
 │   │   └── orchestrator.ts    # loop IA-vs-IA: turnos, reintentos, salvaguardas
+│   ├── engine/
+│   │   ├── stockfish.ts       # proceso UCI: cola, tiempos y cierre
+│   │   ├── analysis.ts        # precisión, errores y partidas decididas
+│   │   └── analyst.ts         # mantiene al día el análisis de cada partida
 │   ├── realtime/
 │   │   └── gameHub.ts         # GamePublisher + hub WebSocket por partida
 │   ├── chess/
@@ -333,8 +370,8 @@ backend/
   el motor), soporte TypeScript de primera clase y manejo de errores más limpio.
 - **Vitest** sobre Jest: soporte nativo de TypeScript y ESM sin configuración
   (chess.js es ESM) y modo watch mucho más rápido.
-- **`GameStore` es una interfaz** (`create` / `get` / `save` / `list` /
-  `stats`) con dos implementaciones, Postgres y memoria: las rutas no saben
+- **`GameStore` es una interfaz** (`create` / `get` / `save` /
+  `saveAnalysis` / `list` / `stats`) con dos implementaciones, Postgres y memoria: las rutas no saben
   cuál se usa.
 - **El store guarda el historial en SAN**, no objetos del motor: es
   serializable tal cual y la partida se reconstruye replaneando las jugadas.

@@ -7,8 +7,10 @@ import {
   setGamePause,
 } from '../services/gameService.js'
 import { IllegalMoveError, replayGame, toState } from '../chess/gameState.js'
+import { adjudicate } from '../engine/analysis.js'
+import type { Analyst } from '../engine/analyst.js'
 import type { GameStore } from '../services/gameStore.js'
-import type { AIMode, AIMoveNote, AIWait, GameOutcome, GamePause, GameRecord, GameState, RejectedAttempt, TokenUsage } from '../types.js'
+import type { AIMode, AIMoveNote, AIWait, GameAnalysis, GameOutcome, GamePause, GameRecord, GameState, RejectedAttempt, TokenUsage } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 
 /** Salvaguardas y ritmo del loop. Los defaults son de producto: observable. */
@@ -106,10 +108,12 @@ export function createOrchestrator(deps: {
   store: GameStore
   registry: Map<string, ChessAIProvider>
   publisher: GamePublisher
+  /** Valora cada jugada y decide las partidas resueltas. Sin él, se juega hasta el final. */
+  analyst?: Analyst
   options?: Partial<LoopOptions>
   log?: Logger
 }) {
-  const { store, registry, publisher } = deps
+  const { store, registry, publisher, analyst } = deps
   const log = deps.log ?? consoleLogger
   const options = loopOptionsFromEnv(deps.options)
   const running = new Map<string, RunningLoop>()
@@ -283,6 +287,7 @@ export function createOrchestrator(deps: {
         if (!view) break
         if (view.record.outcome || view.game.isGameOver()) break // el estado final ya se publicó al aplicarlo
 
+        // Solo se llega aquí sin Stockfish: con él, el tope ya se decidió tras la última jugada.
         if (view.record.moves.length >= options.maxMoves) {
           await finishWith(gameId, { kind: 'ABORTED', reason: `move limit reached (${options.maxMoves} moves)` })
           break
@@ -331,7 +336,15 @@ export function createOrchestrator(deps: {
         if (!state) break
 
         await publishBestEffort(gameId, state)
-        await sleep(options.delayMs, loop.abort.signal)
+        // La valoración aprovecha la pausa entre jugadas.
+        const [analysis] = await Promise.all([analyse(gameId, loop.abort.signal), sleep(options.delayMs, loop.abort.signal)])
+        const over = state.isCheckmate || state.isStalemate || state.isDraw
+        const verdict = analysis && !over && !loop.abort.signal.aborted && adjudicate(analysis.evals, options.maxMoves)
+        if (verdict) {
+          const reason = verdict.rule === 'ADVANTAGE' ? 'decisive advantage' : `move limit reached (${options.maxMoves} moves)`
+          await finishWith(gameId, { kind: 'ADJUDICATED', ...verdict, reason })
+          break
+        }
       }
 
       // Corte con la partida aún activa: el manual la termina; el apagado la guarda en pausa.
@@ -350,6 +363,15 @@ export function createOrchestrator(deps: {
       running.delete(gameId)
       log.info(`[ai-loop] end game=${gameId}`)
     }
+  }
+
+  /** Pone al día la valoración y la difunde. undefined sin motor, si falla o si se corta el loop. */
+  async function analyse(gameId: string, signal: AbortSignal): Promise<GameAnalysis | undefined> {
+    if (!analyst) return undefined
+    const analysis = await Promise.race([analyst.update(gameId), abortSignal(signal)])
+    if (!analysis || analysis === ABORTED) return undefined
+    await publishCurrent(gameId)
+    return analysis
   }
 
   type Asked =

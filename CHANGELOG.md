@@ -7,6 +7,31 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 11] — 2026-12-22
+
+### Añadido
+
+- **Análisis con Stockfish** de cada jugada: gráfica de ventaja, imprecisiones,
+  errores y errores graves en la planilla, mejor jugada y precisión por bando.
+- **Partidas decididas**: estado `ADJUDICATED` cuando un bando mantiene 10 peones
+  de ventaja o se llega al tope de jugadas. Antes el tope acababa sin resultado.
+- Precisión y errores graves por modelo en las estadísticas, en una tabla aparte.
+- Botón para analizar partidas antiguas (`POST /games/:id/analysis`).
+- La valoración se incluye en el PGN (`[%eval]`). 119 tests (19 nuevos).
+
+### Cambiado
+
+- El historial ya no lee de la base de datos los razonamientos de cada partida.
+
+### Base de datos
+
+- Columna `analysis` en `games`. Aplicar con `npx tsx scripts/migrate-db.ts`.
+
+### Verificación real
+
+- Una partida de 4 jugadas contra las APIs, Stockfish y Supabase. Se borró al
+  terminar.
+
 ## [Etapa 10] — 2026-12-22
 
 ### Añadido

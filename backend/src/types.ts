@@ -2,7 +2,7 @@
 export type PlayerColor = 'w' | 'b'
 
 /** Estado agregado de la partida, derivado de la posición actual o de un
- *  desenlace administrativo (FORFEIT/ABORTED) fijado sobre el record. */
+ *  desenlace administrativo (FORFEIT/ABORTED/ADJUDICATED) fijado sobre el record. */
 export type GameStatus =
   | 'ACTIVE'
   | 'CHECK'
@@ -11,6 +11,7 @@ export type GameStatus =
   | 'DRAW'
   | 'FORFEIT'
   | 'ABORTED'
+  | 'ADJUDICATED'
   | 'PAUSED'
 
 /**
@@ -66,16 +67,56 @@ export interface AIWait {
 /**
  * Desenlace administrativo (no surge de la posición de ajedrez):
  * - FORFEIT: una IA agotó sus intentos de producir una jugada legal.
- * - ABORTED: salvaguardas del loop (tope de jugadas/tiempo) o stop manual.
+ * - ADJUDICATED: la decidió Stockfish (ventaja aplastante o tope de jugadas).
+ * - ABORTED: salvaguardas del loop (tope de tiempo, o de jugadas sin Stockfish) o stop manual.
  */
 export interface GameOutcome {
-  kind: 'FORFEIT' | 'ABORTED'
+  kind: 'FORFEIT' | 'ABORTED' | 'ADJUDICATED'
   /** En FORFEIT: el bando que perdió. */
   loser?: 'white' | 'black'
+  /** En ADJUDICATED: el resultado y la regla que se aplicó. */
+  winner?: 'white' | 'black' | 'draw'
+  rule?: 'ADVANTAGE' | 'MOVE_LIMIT'
   reason: string
   at: string
   /** En FORFEIT: los intentos rechazados que costaron la partida. */
   rejected?: RejectedAttempt[]
+}
+
+/** Valoración de una posición por Stockfish, siempre desde el lado de las blancas. */
+export interface PositionEval {
+  /** Centipeones. Ausente si hay mate forzado. */
+  cp?: number
+  /** Jugadas hasta el mate: positivo si lo dan las blancas. 0: ya es mate. */
+  mate?: number
+  /** Mejor jugada en esta posición, en SAN. */
+  best?: string
+}
+
+export type MoveQuality = 'inaccuracy' | 'mistake' | 'blunder'
+
+export interface AnalyzedPosition extends PositionEval {
+  /** Probabilidad (0 a 100) de que ganen las blancas. */
+  chances: number
+  /** Solo si la jugada que llevó a esta posición fue un error. */
+  quality?: MoveQuality
+}
+
+export interface SideAnalysis {
+  /** Jugadas analizadas. */
+  moves: number
+  /** De 0 a 100: media de la precisión de sus jugadas. */
+  accuracy: number
+  inaccuracies: number
+  mistakes: number
+  blunders: number
+}
+
+export interface GameAnalysis {
+  /** evals[n] es la posición tras n jugadas. Puede ir por detrás de la partida. */
+  evals: AnalyzedPosition[]
+  white: SideAnalysis
+  black: SideAnalysis
 }
 
 /** Vista completa del estado de una partida. La devuelven los tres endpoints. */
@@ -103,6 +144,7 @@ export interface GameState {
   pause?: GamePause
   /** Nota de la última jugada hecha por una IA. */
   lastNote?: MoveReasoning
+  analysis?: GameAnalysis
   /** Los dos siguientes los añaden las rutas y el orquestador: el árbitro no los conoce. */
   aiLoopRunning?: boolean
   aiWait?: AIWait
@@ -142,7 +184,7 @@ export interface GameRecord {
   createdAt: string
   /** Historial de jugadas en SAN, en orden. */
   moves: string[]
-  /** Desenlace administrativo (FORFEIT/ABORTED); undefined mientras se juega. */
+  /** Desenlace administrativo; undefined mientras se juega. */
   outcome?: GameOutcome
   /** Providers de IA si la partida la juegan IAs (fijado por start-ai-loop). */
   whiteProviderId?: string
@@ -157,6 +199,8 @@ export interface GameRecord {
   finishedAt?: string
   /** Razonamientos de jugadas IA, en orden. */
   moveReasonings?: MoveReasoning[]
+  /** Solo lectura: save() la ignora; se escribe con saveAnalysis(). */
+  analysis?: GameAnalysis
 }
 
 /** Fila del historial: lo suficiente para listar sin reconstruir la partida. */
@@ -203,6 +247,12 @@ export interface ProviderStats {
   avgTokens: number
   /** Respuestas rechazadas por ser jugadas ilegales, incluidas las que costaron la partida. */
   illegalAttempts: number
+  /** Jugadas analizadas por Stockfish (base de los tres datos siguientes). */
+  analyzedMoves: number
+  /** De 0 a 100. */
+  accuracy: number
+  mistakes: number
+  blunders: number
 }
 
 export interface HeadToHeadStats {

@@ -5,6 +5,7 @@
  * Uso:  npx tsx scripts/test-db.ts
  */
 import { Chess } from 'chess.js'
+import { analyse } from '../src/engine/analysis.js'
 import { applyMoveToGame, clearGamePause, setGamePause } from '../src/services/gameService.js'
 import { PostgresGameStore } from '../src/services/postgresGameStore.js'
 
@@ -69,6 +70,13 @@ try {
   ok(got?.moveReasonings?.[0]?.ply === 5 && got.moveReasonings[0].reasoning === 'española', 'razonamiento persistido con su número de jugada')
   ok(got?.pause?.reason === 'QUOTA' && got.lastStatus === 'PAUSED', `pausa persistida: ${got?.lastStatus}`)
   ok(got?.aiMode === 'unguided', `modo persistido: ${got?.aiMode}`)
+
+  // El análisis se escribe aparte: ni pisa la partida ni lo pisa save().
+  await store.saveAnalysis(g1.id, analyse([{ cp: 20, best: 'e4' }, { cp: -400 }]))
+  await store.save(got!)
+  const analyzed = await store.get(g1.id)
+  ok(analyzed?.analysis?.evals.length === 2 && analyzed.moves.length === 5, `análisis persistido: ${JSON.stringify(analyzed?.analysis?.white)}`)
+
   await clearGamePause(store, g1.id)
   const resumed = await store.get(g1.id)
   ok(resumed?.pause === undefined && resumed?.lastStatus === 'ACTIVE', `pausa retirada: ${resumed?.lastStatus}`)
@@ -82,6 +90,8 @@ try {
   ok(gem !== undefined && gem.games >= 2, `stats gemini games: ${gem?.games}`)
   ok(stats.totals.finished >= 1, `stats finished: ${stats.totals.finished}`)
   const free = (await store.stats({ mode: 'unguided' })).byProvider.find((p) => p.providerId === 'gemini')
+  ok(free !== undefined && free.analyzedMoves >= 1 && free.accuracy > 0 && free.blunders >= 1, `precisión por modelo: ${free?.accuracy}`)
+  ok(list.games.find((s) => s.id === g1.id)?.moveCount === 5, 'list cuenta las jugadas')
   ok(free !== undefined && free.aiMoves >= 1 && free.avgTokens > 0 && free.illegalAttempts >= 1, `telemetría por modo: ${JSON.stringify(free)}`)
 } finally {
   // limpieza SIEMPRE, también si una verificación lanzó (deja la BD como estaba)

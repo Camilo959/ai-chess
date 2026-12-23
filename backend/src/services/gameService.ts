@@ -90,7 +90,7 @@ export async function applyMoveToGame(
   return toState(view.record, view.game)
 }
 
-/** Fija un desenlace administrativo (FORFEIT/ABORTED) y devuelve el snapshot final. */
+/** Fija un desenlace administrativo y devuelve el snapshot final. */
 export async function setGameOutcome(
   store: GameStore,
   id: string,
@@ -103,6 +103,8 @@ export async function setGameOutcome(
   record.lastStatus = outcome.kind
   if (outcome.kind === 'FORFEIT') {
     record.winner = outcome.loser === 'white' ? 'black' : 'white'
+  } else if (outcome.kind === 'ADJUDICATED') {
+    record.winner = outcome.winner
   }
   record.finishedAt = outcome.at
   await store.save(record)

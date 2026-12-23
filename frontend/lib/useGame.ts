@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getGame, resumeAILoop, sendMove, stopAILoop, type AIWait, type GameSnapshot } from "./api";
+import { getGame, requestAnalysis, resumeAILoop, sendMove, stopAILoop, type AIWait, type GameSnapshot } from "./api";
 import type { LiveMessage } from "./live";
 
 export function isOver(g: GameSnapshot): boolean {
-  return g.isCheckmate || g.isDraw || g.isStalemate || g.status === "FORFEIT" || g.status === "ABORTED";
+  return g.isCheckmate || g.isDraw || g.isStalemate || Boolean(g.outcome);
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : "Error inesperado");
@@ -16,7 +16,8 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : "Error
  * Reglas del WebSocket (entrada NO confiable — el árbitro es el REST):
  * - Versión = moveHistory.length del snapshot.
  * - Evento con versión exactamente known+1 → se pinta directamente.
- * - Misma versión con estado distinto → desenlace administrativo (FORFEIT/ABORTED) o pausa.
+ * - Misma versión con estado distinto → desenlace administrativo o pausa; con más
+ *   posiciones analizadas → Stockfish acaba de valorarla.
  * - Versión <= known (eco de la propia jugada, snapshot al reconectar) → se ignora.
  * - Salto sospechoso (> known+1, p. ej. tras una reconexión) → se pide
  *   verificación al árbitro con GET /games/:id.
@@ -28,6 +29,7 @@ export function useGame(gameId: string) {
   const [busy, setBusy] = useState(false);
   const [loopRunning, setLoopRunning] = useState(false);
   const [wait, setWait] = useState<AIWait | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
   const knownRef = useRef<GameSnapshot | null>(null);
   const busyRef = useRef(false);
   const verifyingRef = useRef(false);
@@ -84,7 +86,10 @@ export function useGame(gameId: string) {
 
       const version = incoming.moveHistory.length;
       const knownVersion = known.moveHistory.length;
-      if (version === knownVersion && incoming.status !== known.status) return apply(incoming);
+      const analyzed = (g: GameSnapshot) => g.analysis?.evals.length ?? 0;
+      if (version === knownVersion && (incoming.status !== known.status || analyzed(incoming) > analyzed(known))) {
+        return apply(incoming);
+      }
       if (version === knownVersion) setWait(incoming.aiWait ?? null);
       if (version <= knownVersion) return;
       if (version === knownVersion + 1) apply(incoming);
@@ -136,5 +141,17 @@ export function useGame(gameId: string) {
     }
   }, [gameId]);
 
-  return { game, loadError, actionError, busy, loopRunning, wait, makeMove, onLiveMessage, stop, resume };
+  /** Pide el análisis de una partida terminada; las valoraciones llegan por el WS. */
+  const analyse = useCallback(async () => {
+    setActionError(null);
+    setAnalyzing(true);
+    try {
+      await requestAnalysis(gameId);
+    } catch (err) {
+      setAnalyzing(false);
+      setActionError(errorText(err));
+    }
+  }, [gameId]);
+
+  return { game, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resume, analyse };
 }

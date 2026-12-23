@@ -1,4 +1,4 @@
-import type { AIMode, GameStatus, GameSummary, RejectedAttempt } from "./api";
+import type { AIMode, GameStatus, GameSummary, MoveQuality, RejectedAttempt } from "./api";
 
 export const STATUS_LABEL: Record<GameStatus, string> = {
   ACTIVE: "En juego",
@@ -7,6 +7,7 @@ export const STATUS_LABEL: Record<GameStatus, string> = {
   STALEMATE: "Tablas por ahogado",
   DRAW: "Tablas",
   FORFEIT: "Derrota por jugadas imposibles",
+  ADJUDICATED: "Decidida por Stockfish",
   ABORTED: "Partida detenida",
   PAUSED: "En pausa",
 };
@@ -20,6 +21,19 @@ export const MODE_HELP: Record<AIMode, string> = {
   guided: "Cada IA recibe las jugadas legales y elige una.",
   unguided: "Solo ven la posición. Si una propone tres jugadas imposibles seguidas, pierde.",
 };
+
+/** Signos habituales en las planillas de ajedrez. */
+export const QUALITY: Record<MoveQuality, { label: string; mark: string }> = {
+  inaccuracy: { label: "Imprecisión", mark: "?!" },
+  mistake: { label: "Error", mark: "?" },
+  blunder: { label: "Error grave", mark: "??" },
+};
+
+/** "5. Qxf3" o "5… dxe5". `ply` 0 es la posición inicial. */
+export function moveLabel(moves: string[], ply: number): string {
+  if (ply === 0) return "Inicio";
+  return `${Math.ceil(ply / 2)}${ply % 2 ? "." : "…"} ${moves[ply - 1]}`;
+}
 
 /** Texto corto del resultado para la fila del historial. */
 export function resultLabel(g: GameSummary): string {
