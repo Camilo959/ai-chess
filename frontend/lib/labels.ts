@@ -1,4 +1,4 @@
-import type { GameStatus, GameSummary } from "./api";
+import type { AIMode, GameStatus, GameSummary } from "./api";
 
 export const STATUS_LABEL: Record<GameStatus, string> = {
   ACTIVE: "En juego",
@@ -8,6 +8,12 @@ export const STATUS_LABEL: Record<GameStatus, string> = {
   DRAW: "Tablas",
   FORFEIT: "Derrota por jugada inválida",
   ABORTED: "Partida detenida",
+  PAUSED: "En pausa",
+};
+
+export const MODE_LABEL: Record<AIMode, string> = {
+  guided: "Con lista de jugadas legales",
+  unguided: "Sin lista de jugadas legales",
 };
 
 /** Texto corto del resultado para la fila del historial. */

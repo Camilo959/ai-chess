@@ -9,7 +9,7 @@ import {
   getGameView,
 } from '../services/gameService.js'
 import type { GameStore } from '../services/gameStore.js'
-import type { GameState, GameStatus } from '../types.js'
+import type { AIMode, GameState, GameStatus } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 import type { RouteLimit, RouteLimits } from '../rateLimits.js'
 
@@ -37,7 +37,14 @@ const startLoopBodySchema = {
   properties: {
     whiteProviderId: { type: 'string', minLength: 1, maxLength: 64 },
     blackProviderId: { type: 'string', minLength: 1, maxLength: 64 },
+    mode: { type: 'string', enum: ['guided', 'unguided'] },
   },
+  additionalProperties: false,
+} as const
+
+const statsQuerySchema = {
+  type: 'object',
+  properties: { mode: { type: 'string', enum: ['guided', 'unguided'] } },
   additionalProperties: false,
 } as const
 
@@ -47,17 +54,18 @@ const listQuerySchema = {
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     offset: { type: 'integer', minimum: 0 },
     providerId: { type: 'string', minLength: 1, maxLength: 64 },
-    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED'] },
+    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'PAUSED'] },
   },
   additionalProperties: false,
 } as const
 
-const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED']
+const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'PAUSED']
 
 /** Errores de IA → HTTP. El prefijo AI_ distingue de los errores del jugador. */
 const AI_HTTP_STATUS: Record<AIProviderError['code'], number> = {
   REQUEST_FAILED: 502,
   TIMEOUT: 504,
+  RATE_LIMITED: 429,
   EMPTY_RESPONSE: 502,
   MALFORMED_RESPONSE: 502,
   ILLEGAL_MOVE: 502,
@@ -67,6 +75,13 @@ function gameNotFound(reply: FastifyReply, id: string) {
   return reply.code(404).send({
     error: 'GAME_NOT_FOUND',
     message: `No game found with id "${id}".`,
+  })
+}
+
+function gamePaused(reply: FastifyReply, id: string) {
+  return reply.code(409).send({
+    error: 'GAME_PAUSED',
+    message: `AI game "${id}" is paused. Resume it with POST /games/${id}/resume-ai-loop or end it with POST /games/${id}/stop-ai-loop.`,
   })
 }
 
@@ -101,7 +116,9 @@ export function buildGameRoutes(
       { schema: { body: moveBodySchema }, config: limited((l) => l.move) },
       async (request, reply) => {
         const { id } = request.params
-        if (!(await store.get(id))) return gameNotFound(reply, id)
+        const record = await store.get(id)
+        if (!record) return gameNotFound(reply, id)
+        if (record.pause) return gamePaused(reply, id)
 
         // Con un loop IA en curso, la partida la llevan las IAs.
         if (orchestrator.isRunning(id)) {
@@ -147,6 +164,7 @@ export function buildGameRoutes(
 
         const view = await getGameView(store, request.params.id)
         if (!view) return gameNotFound(reply, request.params.id)
+        if (view.record.pause) return gamePaused(reply, request.params.id)
 
         if (orchestrator.isRunning(request.params.id)) {
           return reply.code(409).send({
@@ -203,7 +221,7 @@ export function buildGameRoutes(
     )
 
     /** Arranca el loop IA-vs-IA asíncrono (202: el estado avanza por canal/polling). */
-    app.post<{ Params: { id: string }; Body: { whiteProviderId: string; blackProviderId: string } }>(
+    app.post<{ Params: { id: string }; Body: { whiteProviderId: string; blackProviderId: string; mode?: AIMode } }>(
       '/games/:id/start-ai-loop',
       { schema: { body: startLoopBodySchema }, config: limited((l) => l.startAILoop) },
       async (request, reply) => {
@@ -216,15 +234,29 @@ export function buildGameRoutes(
           gameId: request.params.id,
           whiteProviderId: request.body.whiteProviderId,
           blackProviderId: request.body.blackProviderId,
+          mode: request.body.mode ?? 'guided',
         })
       },
     )
 
-    /** Corte manual de emergencia de un loop en curso. */
+    /** Reanuda una partida IA en pausa. Comparte límite con start: gasta la misma cuota. */
+    app.post<{ Params: { id: string } }>(
+      '/games/:id/resume-ai-loop',
+      { config: limited((l) => l.startAILoop) },
+      async (request, reply) => {
+        const result = await orchestrator.resume(request.params.id)
+        if (!result.ok) {
+          return reply.code(result.status).send({ error: result.code, message: result.message })
+        }
+        return reply.code(202).send({ resumed: true, gameId: request.params.id })
+      },
+    )
+
+    /** Corte manual de un loop en curso o de una partida en pausa. */
     app.post<{ Params: { id: string } }>('/games/:id/stop-ai-loop', async (request, reply) => {
       const { id } = request.params
       if (!(await store.get(id))) return gameNotFound(reply, id)
-      const stopped = orchestrator.stop(id)
+      const stopped = orchestrator.stop(id) || (await orchestrator.abandonPaused(id))
       return reply.send({ stopped })
     })
 
@@ -246,9 +278,9 @@ export function buildGameRoutes(
       },
     )
 
-    /** Estadísticas agregadas (Etapa 5). */
-    app.get('/stats', async () => {
-      return store.stats()
+    /** Estadísticas agregadas; con ?mode=, solo las partidas IA de ese modo. */
+    app.get<{ Querystring: { mode?: AIMode } }>('/stats', { schema: { querystring: statsQuerySchema } }, async (request) => {
+      return store.stats({ mode: request.query.mode })
     })
 
     /** Providers de IA configurados (para selectores de la UI). */

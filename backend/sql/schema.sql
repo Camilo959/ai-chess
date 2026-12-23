@@ -1,4 +1,5 @@
--- Esquema de AI Chess (Etapa 5). Ejecutar con: npx tsx scripts/migrate-db.ts
+-- Esquema de AI Chess. Ejecutar con: npx tsx scripts/migrate-db.ts
+-- Se puede ejecutar las veces que haga falta: solo añade lo que falte.
 create table if not exists games (
   id uuid primary key,
   created_at timestamptz not null,
@@ -11,6 +12,13 @@ create table if not exists games (
   black_provider_id text,
   outcome jsonb
 );
+
+-- Etapa 8: modo de las IAs (con o sin lista de legales) y partidas en pausa.
+alter table games add column if not exists ai_mode text check (ai_mode in ('guided', 'unguided'));
+alter table games add column if not exists pause jsonb;
+-- Hasta la Etapa 8 todas las IAs recibían la lista de legales.
+update games set ai_mode = 'guided'
+  where ai_mode is null and white_provider_id is not null and black_provider_id is not null;
 
 create index if not exists games_created_at_idx on games (created_at desc);
 create index if not exists games_status_idx on games (status);

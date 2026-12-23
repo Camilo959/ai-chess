@@ -11,6 +11,50 @@ export type GameStatus =
   | 'DRAW'
   | 'FORFEIT'
   | 'ABORTED'
+  | 'PAUSED'
+
+/**
+ * Cómo juegan las IAs una partida:
+ * - guided: reciben la lista de jugadas legales y eligen una.
+ * - unguided: solo reciben la posición; pueden proponer jugadas ilegales.
+ * Cada modo tiene su propia clasificación.
+ */
+export type AIMode = 'guided' | 'unguided'
+
+export type AIErrorCode =
+  | 'REQUEST_FAILED'
+  | 'TIMEOUT'
+  | 'RATE_LIMITED'
+  | 'EMPTY_RESPONSE'
+  | 'MALFORMED_RESPONSE'
+  | 'ILLEGAL_MOVE'
+
+export interface TokenUsage {
+  promptTokens: number
+  completionTokens: number
+}
+
+/** Respuesta de una IA que no se pudo jugar (ilegal, vacía o ilegible). */
+export interface RejectedAttempt {
+  code: AIErrorCode
+  /** Lo que respondió el modelo, recortado. */
+  answer?: string
+}
+
+/**
+ * Partida IA en pausa: el modelo no tuvo la culpa, así que nadie pierde.
+ * - QUOTA: cuota agotada. - PROVIDER: el proveedor no responde o rechaza la petición.
+ * - RESTART: el backend se apagó con la partida en curso.
+ */
+export interface GamePause {
+  reason: 'QUOTA' | 'PROVIDER' | 'RESTART'
+  /** Modelo que falló y con qué error; no aplica a RESTART. */
+  providerId?: string
+  code?: AIErrorCode
+  at: string
+  /** Cuándo se podría reanudar, si el proveedor lo indicó. */
+  retryAt?: string
+}
 
 /**
  * Desenlace administrativo (no surge de la posición de ajedrez):
@@ -23,6 +67,8 @@ export interface GameOutcome {
   loser?: 'white' | 'black'
   reason: string
   at: string
+  /** En FORFEIT: los intentos rechazados que costaron la partida. */
+  rejected?: RejectedAttempt[]
 }
 
 /** Vista completa del estado de una partida. La devuelven los tres endpoints. */
@@ -45,6 +91,11 @@ export interface GameState {
   /** Providers de IA que juegan cada bando (si la partida es IA-vs-IA). */
   whiteProviderId?: string
   blackProviderId?: string
+  aiMode?: AIMode
+  /** Presente solo mientras la partida IA está en pausa. */
+  pause?: GamePause
+  /** Lo añaden las rutas y el orquestador: el árbitro no lo conoce. */
+  aiLoopRunning?: boolean
 }
 
 /**
@@ -53,12 +104,24 @@ export interface GameState {
  * implementación del store (memoria, Redis, SQL...) pueda persistirla tal cual
  * y la partida se pueda reconstruir replaneando las jugadas.
  */
-/** Razonamiento de una jugada hecha por IA (para replay/análisis futuros). */
-export interface MoveReasoning {
-  san: string
-  by: 'white' | 'black'
+/** Lo que aporta la IA sobre su jugada: razonamiento y telemetría. */
+export interface AIMoveNote {
   providerId: string
   reasoning?: string
+  /** Tiempo del intento aceptado (sin esperas de cuota ni intentos rechazados). */
+  latencyMs?: number
+  /** Tokens del intento aceptado más los de los rechazados. */
+  usage?: TokenUsage
+  /** Intentos rechazados antes de esta jugada. */
+  rejected?: RejectedAttempt[]
+}
+
+/** Nota de una jugada hecha por IA, ligada a su posición en la partida. */
+export interface MoveReasoning extends AIMoveNote {
+  /** Número de jugada individual, desde 1 (moves[ply - 1]). */
+  ply?: number
+  san: string
+  by: 'white' | 'black'
   at: string
 }
 
@@ -74,6 +137,9 @@ export interface GameRecord {
   /** Providers de IA si la partida la juegan IAs (fijado por start-ai-loop). */
   whiteProviderId?: string
   blackProviderId?: string
+  aiMode?: AIMode
+  /** Partida IA en pausa, a la espera de reanudarse. */
+  pause?: GamePause
   /** Último estado conocido; lo fija gameService al persistir. */
   lastStatus?: GameStatus
   /** Ganador cuando la partida terminó con resultado. */
@@ -93,6 +159,8 @@ export interface GameSummary {
   moveCount: number
   whiteProviderId?: string
   blackProviderId?: string
+  aiMode?: AIMode
+  pause?: GamePause
   outcome?: GameOutcome
 }
 
@@ -119,6 +187,12 @@ export interface ProviderStats {
   /** Derrotas por jugadas inválidas (subset de losses). */
   forfeits: number
   avgMoves: number
+  /** Jugadas de IA con telemetría (base de los tres datos siguientes). */
+  aiMoves: number
+  avgLatencyMs: number
+  avgTokens: number
+  /** Respuestas rechazadas por ser jugadas ilegales, incluidas las que costaron la partida. */
+  illegalAttempts: number
 }
 
 export interface HeadToHeadStats {
@@ -127,6 +201,11 @@ export interface HeadToHeadStats {
   whiteWins: number
   blackWins: number
   draws: number
+}
+
+export interface StatsOptions {
+  /** Solo partidas IA de este modo; sin él, todas las partidas. */
+  mode?: AIMode
 }
 
 export interface GameStats {

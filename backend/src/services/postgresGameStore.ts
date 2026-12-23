@@ -5,7 +5,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 import type { GameStore } from './gameStore.js'
 import { clampLimit } from './gameStore.js'
 import type {
+  AIMode,
   GameOutcome,
+  GamePause,
   GameRecord,
   GameStats,
   GameStatus,
@@ -13,6 +15,7 @@ import type {
   ListGamesOptions,
   ListGamesResult,
   MoveReasoning,
+  StatsOptions,
 } from '../types.js'
 
 /**
@@ -56,7 +59,7 @@ export class PostgresGameStore implements GameStore {
 
   async save(record: GameRecord): Promise<void> {
     await this.sql`
-      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome)
+      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, pause)
       values (
         ${record.id},
         ${record.createdAt},
@@ -67,7 +70,9 @@ export class PostgresGameStore implements GameStore {
         ${record.winner ?? null},
         ${record.whiteProviderId ?? null},
         ${record.blackProviderId ?? null},
-        ${record.outcome ? this.json(record.outcome) : null}
+        ${record.outcome ? this.json(record.outcome) : null},
+        ${record.aiMode ?? null},
+        ${record.pause ? this.json(record.pause) : null}
       )
       on conflict (id) do update set
         finished_at = excluded.finished_at,
@@ -77,7 +82,9 @@ export class PostgresGameStore implements GameStore {
         winner = excluded.winner,
         white_provider_id = excluded.white_provider_id,
         black_provider_id = excluded.black_provider_id,
-        outcome = excluded.outcome
+        outcome = excluded.outcome,
+        ai_mode = excluded.ai_mode,
+        pause = excluded.pause
     `
   }
 
@@ -104,7 +111,9 @@ export class PostgresGameStore implements GameStore {
     return { games: rows.map(rowToSummary), total: totals[0]?.total ?? 0 }
   }
 
-  async stats(): Promise<GameStats> {
+  async stats(options: StatsOptions = {}): Promise<GameStats> {
+    const mode = options.mode ?? null
+
     // Una fila por (provider, lado); agregamos en JS: pocas filas y queda claro.
     const providerRows = (await this.sql`
       select side_provider as provider_id,
@@ -116,7 +125,7 @@ export class PostgresGameStore implements GameStore {
              avg(case when winner is not null then jsonb_array_length(moves) end) as avg_moves
       from games,
            lateral (values (white_provider_id, 'white'), (black_provider_id, 'black')) as sides(side_provider, side)
-      where side_provider is not null
+      where side_provider is not null and (${mode}::text is null or ai_mode = ${mode})
       group by side_provider
       order by games desc
     `) as unknown as Array<{
@@ -129,6 +138,33 @@ export class PostgresGameStore implements GameStore {
       avg_moves: string | number | null
     }>
 
+    // Telemetría por jugada: solo las notas que la llevan (partidas desde la Etapa 8).
+    const noteRows = (await this.sql`
+      select note->>'providerId' as provider_id,
+             count(*)::int as ai_moves,
+             avg((note->>'latencyMs')::numeric) as avg_latency,
+             avg((note->'usage'->>'promptTokens')::numeric + (note->'usage'->>'completionTokens')::numeric) as avg_tokens,
+             sum((select count(*) from jsonb_array_elements(coalesce(note->'rejected', '[]')) r where r->>'code' = 'ILLEGAL_MOVE'))::int as illegal
+      from games, lateral jsonb_array_elements(move_reasonings) as note
+      where note->>'latencyMs' is not null and (${mode}::text is null or ai_mode = ${mode})
+      group by 1
+    `) as unknown as Array<{
+      provider_id: string
+      ai_moves: number
+      avg_latency: string | null
+      avg_tokens: string | null
+      illegal: number
+    }>
+
+    // Los intentos que costaron la partida no tienen jugada: viven en el desenlace.
+    const forfeitRows = (await this.sql`
+      select case when outcome->>'loser' = 'white' then white_provider_id else black_provider_id end as provider_id,
+             sum((select count(*) from jsonb_array_elements(coalesce(outcome->'rejected', '[]')) r where r->>'code' = 'ILLEGAL_MOVE'))::int as illegal
+      from games
+      where outcome->>'kind' = 'FORFEIT' and (${mode}::text is null or ai_mode = ${mode})
+      group by 1
+    `) as unknown as Array<{ provider_id: string | null; illegal: number }>
+
     const headRows = (await this.sql`
       select white_provider_id as white, black_provider_id as black,
              sum(case when winner = 'white' then 1 else 0 end)::int as white_wins,
@@ -136,6 +172,7 @@ export class PostgresGameStore implements GameStore {
              sum(case when winner = 'draw' then 1 else 0 end)::int as draws
       from games
       where winner is not null and white_provider_id is not null and black_provider_id is not null
+        and (${mode}::text is null or ai_mode = ${mode})
       group by white_provider_id, black_provider_id
       order by count(*) desc -- Postgres no admite alias dentro de expresiones del ORDER BY
     `) as unknown as Array<{
@@ -151,10 +188,23 @@ export class PostgresGameStore implements GameStore {
              sum(case when winner is not null then 1 else 0 end)::int as finished,
              sum(case when outcome->>'kind' = 'ABORTED' then 1 else 0 end)::int as aborted
       from games
+      where ${mode}::text is null or ai_mode = ${mode}
     `) as unknown as Array<{ games: number; finished: number; aborted: number }>
+
+    const telemetryOf = (providerId: string) => {
+      const notes = noteRows.find((n) => n.provider_id === providerId)
+      const lost = forfeitRows.find((f) => f.provider_id === providerId)
+      return {
+        aiMoves: notes?.ai_moves ?? 0,
+        avgLatencyMs: Math.round(Number(notes?.avg_latency ?? 0)),
+        avgTokens: Math.round(Number(notes?.avg_tokens ?? 0)),
+        illegalAttempts: (notes?.illegal ?? 0) + (lost?.illegal ?? 0),
+      }
+    }
 
     return {
       byProvider: providerRows.map((r) => ({
+        ...telemetryOf(r.provider_id),
         providerId: r.provider_id,
         games: r.games,
         wins: r.wins,
@@ -196,6 +246,8 @@ interface GameRow {
   white_provider_id: string | null
   black_provider_id: string | null
   outcome: GameOutcome | null
+  ai_mode: AIMode | null
+  pause: GamePause | null
 }
 
 function iso(value: string | Date | null | undefined): string | undefined {
@@ -214,6 +266,8 @@ function rowToRecord(row: GameRow): GameRecord {
     finishedAt: iso(row.finished_at),
     whiteProviderId: row.white_provider_id ?? undefined,
     blackProviderId: row.black_provider_id ?? undefined,
+    aiMode: row.ai_mode ?? undefined,
+    pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
   }
 }
@@ -228,6 +282,8 @@ function rowToSummary(row: GameRow): GameSummary {
     moveCount: Array.isArray(row.moves) ? row.moves.length : 0,
     whiteProviderId: row.white_provider_id ?? undefined,
     blackProviderId: row.black_provider_id ?? undefined,
+    aiMode: row.ai_mode ?? undefined,
+    pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
   }
 }

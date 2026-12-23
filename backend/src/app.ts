@@ -33,7 +33,7 @@ export interface BuildAppOptions {
   corsOrigin?: string | string[] | boolean
   /** Límites por IP; false los desactiva (tests). Por defecto, desde el entorno. */
   rateLimits?: RouteLimits | false
-  /** Al estar listo, marca ABORTED las partidas IA huérfanas de un proceso anterior. */
+  /** Al estar listo, deja en pausa las partidas IA huérfanas de un proceso anterior. */
   recoverOrphans?: boolean
 }
 
@@ -69,8 +69,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   hub.startHeartbeat()
   app.addHook('onClose', async () => {
     hub.stopHeartbeat()
-    // Cada loop vivo registra su ABORTED antes de que el proceso termine.
-    await orchestrator.stopAll('server shutting down')
+    // Cada partida IA viva queda guardada en pausa antes de que el proceso termine.
+    await orchestrator.stopAll()
   })
 
   if (options.recoverOrphans) {

@@ -78,7 +78,7 @@ describe('límite de loops IA simultáneos', () => {
 })
 
 describe('apagado ordenado', () => {
-  it('al cerrar la app, los loops vivos quedan ABORTED con motivo', async () => {
+  it('al cerrar la app, las partidas IA vivas quedan en pausa, sin desenlace', async () => {
     const { app: a, store } = setup()
     const g1 = (await store.create()).id
     await start(a, g1)
@@ -86,13 +86,14 @@ describe('apagado ordenado', () => {
     await a.close()
     app = undefined
     const rec = await store.get(g1)
-    expect(rec?.outcome?.kind).toBe('ABORTED')
-    expect(rec?.outcome?.reason).toBe('server shutting down')
+    expect(rec?.outcome).toBeUndefined()
+    expect(rec?.lastStatus).toBe('PAUSED')
+    expect(rec?.pause?.reason).toBe('RESTART')
   })
 })
 
 describe('partidas huérfanas al arrancar', () => {
-  it('marca ABORTED las partidas IA en curso y deja intactas las manuales', async () => {
+  it('deja en pausa las partidas IA en curso e intactas las manuales', async () => {
     const store = new InMemoryGameStore()
     const orphan = await store.create()
     orphan.moves.push('e4')
@@ -106,8 +107,8 @@ describe('partidas huérfanas al arrancar', () => {
     app = buildApp({ store, aiRegistry: new Map(), rateLimits: false, recoverOrphans: true })
     await app.ready()
 
-    expect((await store.get(orphan.id))?.outcome).toMatchObject({ kind: 'ABORTED', reason: 'server restarted' })
-    expect((await store.get(manual.id))?.outcome).toBeUndefined()
+    expect(await store.get(orphan.id)).toMatchObject({ lastStatus: 'PAUSED', pause: { reason: 'RESTART' }, moves: ['e4'] })
+    expect((await store.get(manual.id))?.pause).toBeUndefined()
   })
 })
 

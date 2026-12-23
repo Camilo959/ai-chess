@@ -1,3 +1,7 @@
+import { Chess } from 'chess.js'
+import { applyMove } from '../chess/gameState.js'
+import type { TokenUsage } from '../types.js'
+import { readRateLimit } from './rateLimit.js'
 import {
   AIProviderError,
   type ChessAIMoveInput,
@@ -29,16 +33,33 @@ type FetchLike = typeof fetch
 
 const DEFAULT_TIMEOUT_MS = 15_000
 
-const SYSTEM_PROMPT = [
-  'You are a strong chess engine.',
-  'You receive the position (FEN), the game history (PGN), your color, and the EXACT list of legal moves in SAN notation.',
-  'Choose the best move. Your answer MUST be exactly one move from that list — anything else will be rejected.',
-  'Prefer piece development, king safety, central control and material; avoid unsound sacrifices.',
-].join(' ')
+const STYLE =
+  'Prefer piece development, king safety, central control and material; avoid unsound sacrifices. ' +
+  'Write "reasoning" in Spanish; the move itself always uses English SAN letters (K, Q, R, B, N).'
 
-const JSON_INSTRUCTION =
-  'Respond with ONLY a valid JSON object and nothing else (no markdown, no prose): ' +
-  '{"move": "<exactly one move from the legal list>", "reasoning": "<one short sentence>"}'
+const SYSTEM_PROMPT = {
+  guided: [
+    'You are a strong chess engine.',
+    'You receive the position (FEN), the game history (PGN), your color, and the EXACT list of legal moves in SAN notation.',
+    'Choose the best move. Your answer MUST be exactly one move from that list — anything else will be rejected.',
+    STYLE,
+  ].join(' '),
+  unguided: [
+    'You are a strong chess engine.',
+    'You receive the position (FEN), the game history (PGN) and your color.',
+    'Choose the best legal move and answer in SAN notation. You must work out yourself which moves are legal: an illegal move is rejected.',
+    STYLE,
+  ].join(' '),
+}
+
+const JSON_INSTRUCTION = {
+  guided:
+    'Respond with ONLY a valid JSON object and nothing else (no markdown, no prose): ' +
+    '{"move": "<exactly one move from the legal list>", "reasoning": "<one short sentence in Spanish>"}',
+  unguided:
+    'Respond with ONLY a valid JSON object and nothing else (no markdown, no prose): ' +
+    '{"move": "<one legal move in SAN>", "reasoning": "<one short sentence in Spanish>"}',
+}
 
 /** Adaptador ÚNICO para cualquier servicio que hable chat completions
  *  (Groq nativo, Gemini vía su endpoint de compatibilidad, OpenAI, etc.).
@@ -65,6 +86,7 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
         'REQUEST_FAILED',
         this.id,
         `Environment variable ${this.cfg.apiKeyEnvVar} is not set — add it to backend/.env to use provider "${this.id}".`,
+        { retriable: false },
       )
     }
 
@@ -74,36 +96,44 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
 
     const response = (await this.request(payload, apiKey)) as ChatCompletionResponse
 
+    const usage = readUsage(response)
+
     const raw =
       this.cfg.supportsFunctionCalling
-        ? this.extractToolCallArguments(response)
-        : this.extractContent(response)
+        ? this.extractToolCallArguments(response, usage)
+        : this.extractContent(response, usage)
 
-    const parsed = this.parseMoveJson(raw)
-    if (!input.legalMoves.includes(parsed.move)) {
+    const parsed = this.parseMoveJson(raw, usage)
+    const move = resolveMove(input, parsed.move)
+    if (!move) {
       throw new AIProviderError(
         'ILLEGAL_MOVE',
         this.id,
-        `The model returned "${parsed.move}", which is not one of the ${input.legalMoves.length} legal moves in this position.`,
+        `The model returned "${parsed.move}", which is not a legal move in this position.`,
+        { answer: clip(parsed.move), usage },
       )
     }
-    return { move: parsed.move, reasoning: parsed.reasoning }
+    return { move, reasoning: parsed.reasoning, usage }
   }
 
   // --- construcción de la petición -----------------------------------------
 
   private buildMessages(input: ChessAIMoveInput) {
+    const mode = input.mode ?? 'guided'
     const system = this.cfg.supportsFunctionCalling
-      ? SYSTEM_PROMPT
-      : `${SYSTEM_PROMPT} ${JSON_INSTRUCTION}`
+      ? SYSTEM_PROMPT[mode]
+      : `${SYSTEM_PROMPT[mode]} ${JSON_INSTRUCTION[mode]}`
     const userLines = [
       `FEN: ${input.fen}`,
-      `PGN: ${input.pgn}`,
+      `Moves so far: ${movetext(input.pgn) || '(none)'}`,
       `You play the ${input.color} pieces.`,
-      `Legal moves (SAN, choose exactly one): ${input.legalMoves.join(', ')}`,
     ]
+    if (mode === 'guided') {
+      userLines.push(`Legal moves (SAN, choose exactly one): ${input.legalMoves.join(', ')}`)
+    }
     if (input.feedback) {
-      userLines.push(`IMPORTANT — your previous attempt was rejected: ${input.feedback}. Answer again, strictly from the legal moves list.`)
+      const again = mode === 'guided' ? 'strictly from the legal moves list' : 'with a different, legal move'
+      userLines.push(`IMPORTANT — your previous attempt was rejected: ${input.feedback}. Answer again, ${again}.`)
     }
     return [
       { role: 'system', content: system },
@@ -111,8 +141,9 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
     ]
   }
 
-  /** Function calling: la lista de legales viaja como enum del parámetro. */
+  /** Function calling: en modo guiado, la lista de legales viaja como enum del parámetro. */
   private buildToolCallPayload(input: ChessAIMoveInput) {
+    const guided = (input.mode ?? 'guided') === 'guided'
     return {
       model: this.cfg.model,
       messages: this.buildMessages(input),
@@ -121,18 +152,20 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
           type: 'function',
           function: {
             name: 'play_move',
-            description: 'Play exactly one move from the legal moves list.',
+            description: guided ? 'Play exactly one move from the legal moves list.' : 'Play one legal move.',
             parameters: {
               type: 'object',
               properties: {
-                move: {
-                  type: 'string',
-                  enum: input.legalMoves,
-                  description: 'The chosen move in SAN; must be one of the enum values.',
-                },
-                reasoning: { type: 'string', description: 'One short sentence explaining the choice.' },
+                move: guided
+                  ? {
+                      type: 'string',
+                      enum: input.legalMoves,
+                      description: 'The chosen move in SAN; must be one of the enum values.',
+                    }
+                  : { type: 'string', description: 'The chosen legal move in SAN, e.g. "Nf3", "exd5", "O-O", "e8=Q".' },
+                reasoning: { type: 'string', description: 'One short sentence in Spanish explaining the choice.' },
               },
-              required: ['move'],
+              required: ['move', 'reasoning'],
               additionalProperties: false,
             },
           },
@@ -173,18 +206,28 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
         'REQUEST_FAILED',
         this.id,
         `Request failed: ${err instanceof Error ? err.message : String(err)}`,
+        { retriable: true },
       )
     } finally {
       clearTimeout(timer)
     }
 
     if (!res.ok) {
-      const body = await res.text().catch(() => '')
-      throw new AIProviderError(
-        'REQUEST_FAILED',
-        this.id,
-        `HTTP ${res.status} from ${url}: ${body.slice(0, 300)}`,
-      )
+      const body = (await res.text().catch(() => '')).replace(/\borg_\w+/g, 'org_***')
+      const message = `HTTP ${res.status} from ${url}: ${body.slice(0, 300)}`
+      if (res.status === 429) {
+        throw new AIProviderError('RATE_LIMITED', this.id, message, readRateLimit(res.headers, body))
+      }
+      // Groq valida la llamada al tool en su servidor: un 400 así es una mala
+      // respuesta del modelo, no un fallo de la petición.
+      if (res.status === 400 && /tool_use_failed|tool call validation failed/i.test(body)) {
+        throw new AIProviderError('MALFORMED_RESPONSE', this.id, 'The model produced an invalid play_move call.', {
+          answer: clip(/"failed_generation"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(body)?.[1]),
+        })
+      }
+      throw new AIProviderError('REQUEST_FAILED', this.id, message, {
+        retriable: res.status >= 500 || res.status === 408,
+      })
     }
 
     try {
@@ -196,7 +239,7 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
 
   // --- interpretación de la respuesta ---------------------------------------
 
-  private extractToolCallArguments(response: ChatCompletionResponse): string {
+  private extractToolCallArguments(response: ChatCompletionResponse, usage?: TokenUsage): string {
     const message = response.choices?.[0]?.message
     const args = message?.tool_calls?.[0]?.function?.arguments
     if (typeof args !== 'string' || args.length === 0) {
@@ -204,21 +247,23 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
         'EMPTY_RESPONSE',
         this.id,
         'The model did not call play_move (no tool_calls in the response).',
+        { usage },
       )
     }
     return args
   }
 
-  private extractContent(response: ChatCompletionResponse): string {
+  private extractContent(response: ChatCompletionResponse, usage?: TokenUsage): string {
     const content = response.choices?.[0]?.message?.content
     if (typeof content !== 'string' || content.trim().length === 0) {
-      throw new AIProviderError('EMPTY_RESPONSE', this.id, 'The model returned no content.')
+      throw new AIProviderError('EMPTY_RESPONSE', this.id, 'The model returned no content.', { usage })
     }
     return content
   }
 
   /** Parsea {"move","reasoning"}; tolera fences de markdown alrededor. */
-  private parseMoveJson(raw: string): { move: string; reasoning?: string } {
+  private parseMoveJson(raw: string, usage?: TokenUsage): { move: string; reasoning?: string } {
+    const details = { answer: clip(raw), usage }
     let candidate = raw.trim()
     const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(candidate)
     if (fenced) candidate = fenced[1].trim()
@@ -233,6 +278,7 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
           'MALFORMED_RESPONSE',
           this.id,
           `Could not parse the model answer as JSON: "${candidate.slice(0, 120)}"`,
+          details,
         )
       }
       try {
@@ -242,6 +288,7 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
           'MALFORMED_RESPONSE',
           this.id,
           `Could not parse the model answer as JSON: "${candidate.slice(0, 120)}"`,
+          details,
         )
       }
     }
@@ -252,6 +299,7 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
         'MALFORMED_RESPONSE',
         this.id,
         `Answer JSON has no "move" string: "${candidate.slice(0, 120)}"`,
+        details,
       )
     }
     return {
@@ -261,7 +309,41 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
   }
 }
 
+/** PGN sin cabeceras ni resultado: chess.js las añade vacías y solo gastan tokens. */
+function movetext(pgn: string): string {
+  return pgn.replace(/^\s*\[[^\]]*\]\s*$/gm, '').replace(/\s+(?:\*|1-0|0-1|1\/2-1\/2)\s*$/, '').trim()
+}
+
+/** Recorta una respuesta para guardarla como evidencia sin inflar la BD. */
+function clip(text: string | undefined): string | undefined {
+  return text ? text.slice(0, 120) : undefined
+}
+
+function readUsage(response: ChatCompletionResponse): TokenUsage | undefined {
+  const { prompt_tokens: promptTokens, completion_tokens: completionTokens } = response.usage ?? {}
+  return typeof promptTokens === 'number' && typeof completionTokens === 'number'
+    ? { promptTokens, completionTokens }
+    : undefined
+}
+
+/**
+ * Jugada del modelo → SAN de la lista de legales, o undefined si es ilegal.
+ * Acepta variantes de escritura de una jugada correcta ("Qh4" por "Qh4#",
+ * "e2e4", "0-0", "12... Nf6"): escribirla distinto no es jugar ilegal.
+ */
+function resolveMove(input: ChessAIMoveInput, answer: string): string | undefined {
+  if (input.legalMoves.includes(answer)) return answer
+  const cleaned = answer.trim().replace(/^\d+\s*\.+\s*/, '').replace(/[!?]+$/, '').replace(/0/g, 'O')
+  try {
+    const san = applyMove(new Chess(input.fen), cleaned)
+    return input.legalMoves.includes(san) ? san : undefined
+  } catch {
+    return undefined
+  }
+}
+
 interface ChatCompletionResponse {
+  usage?: { prompt_tokens?: number; completion_tokens?: number }
   choices?: Array<{
     message?: {
       content?: string

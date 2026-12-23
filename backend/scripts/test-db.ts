@@ -5,6 +5,7 @@
  * Uso:  npx tsx scripts/test-db.ts
  */
 import { Chess } from 'chess.js'
+import { applyMoveToGame, clearGamePause, setGamePause } from '../src/services/gameService.js'
 import { PostgresGameStore } from '../src/services/postgresGameStore.js'
 
 try {
@@ -33,10 +34,17 @@ try {
   g1.whiteProviderId = 'gemini'
   g1.blackProviderId = 'groq'
   g1.lastStatus = 'ACTIVE'
-  g1.moveReasonings = [
-    { san: 'e4', by: 'white', providerId: 'gemini', reasoning: 'control del centro', at: new Date().toISOString() },
-  ]
+  g1.aiMode = 'unguided'
   await store.save(g1)
+  // La nota de la IA viaja en la misma escritura que la jugada.
+  await applyMoveToGame(store, g1.id, 'Bb5', {
+    providerId: 'gemini',
+    reasoning: 'española',
+    latencyMs: 1200,
+    usage: { promptTokens: 300, completionTokens: 40 },
+    rejected: [{ code: 'ILLEGAL_MOVE', answer: 'Ke9' }],
+  })
+  await setGamePause(store, g1.id, { reason: 'QUOTA', providerId: 'groq', code: 'RATE_LIMITED', at: new Date().toISOString() })
 
   // 2) partida terminada para stats
   const g2 = await store.create()
@@ -51,19 +59,19 @@ try {
   g2.finishedAt = new Date().toISOString()
   await store.save(g2)
 
-  // 3) upsert de g1 (cambia status)
-  g1.lastStatus = 'CHECK'
-  await store.save(g1)
-
   // verificaciones
   const got = await store.get(g1.id)
   const ok = (cond: boolean, msg: string) => {
     console.log(`${cond ? '✅' : '❌'} ${msg}`)
     if (!cond) process.exitCode = 1
   }
-  ok(got?.moves.length === 4, `get tras upsert conserva moves (4): ${got?.moves.length}`)
-  ok(got?.lastStatus === 'CHECK', `upsert actualizó status: ${got?.lastStatus}`)
-  ok(got?.moveReasonings?.length === 1, `razonamientos persistidos: ${got?.moveReasonings?.length}`)
+  ok(got?.moves.length === 5, `get conserva moves (5): ${got?.moves.length}`)
+  ok(got?.moveReasonings?.[0]?.ply === 5 && got.moveReasonings[0].reasoning === 'española', 'razonamiento persistido con su número de jugada')
+  ok(got?.pause?.reason === 'QUOTA' && got.lastStatus === 'PAUSED', `pausa persistida: ${got?.lastStatus}`)
+  ok(got?.aiMode === 'unguided', `modo persistido: ${got?.aiMode}`)
+  await clearGamePause(store, g1.id)
+  const resumed = await store.get(g1.id)
+  ok(resumed?.pause === undefined && resumed?.lastStatus === 'ACTIVE', `pausa retirada: ${resumed?.lastStatus}`)
 
   const list = await store.list({ limit: 10 })
   ok(list.total >= 2, `list total (${list.total})`)
@@ -73,6 +81,8 @@ try {
   const gem = stats.byProvider.find((p) => p.providerId === 'gemini')
   ok(gem !== undefined && gem.games >= 2, `stats gemini games: ${gem?.games}`)
   ok(stats.totals.finished >= 1, `stats finished: ${stats.totals.finished}`)
+  const free = (await store.stats({ mode: 'unguided' })).byProvider.find((p) => p.providerId === 'gemini')
+  ok(free !== undefined && free.aiMoves >= 1 && free.avgTokens > 0 && free.illegalAttempts >= 1, `telemetría por modo: ${JSON.stringify(free)}`)
 } finally {
   // limpieza SIEMPRE, también si una verificación lanzó (deja la BD como estaba)
   for (const id of created) {

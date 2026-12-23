@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Chessboard, type PieceDropHandlerArgs } from "react-chessboard";
-import { getAIProviders, getGame, sendMove, stopAILoop, type GameSnapshot } from "@/lib/api";
+import { getAIProviders, getGame, resumeAILoop, sendMove, stopAILoop, type GamePause, type GameSnapshot } from "@/lib/api";
 import { useGameLive, type LiveMessage, type LiveStatus } from "@/lib/live";
-import { STATUS_LABEL } from "@/lib/labels";
+import { formatDate, MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
 
 const LIVE_LABEL: Record<LiveStatus, string> = {
   connecting: "conectando…",
@@ -18,13 +18,23 @@ function isOver(g: GameSnapshot): boolean {
   return g.isCheckmate || g.isDraw || g.isStalemate || g.status === "FORFEIT" || g.status === "ABORTED";
 }
 
+function pauseText(pause: GamePause, model: string): string {
+  if (pause.reason === "RESTART") return "El servidor se reinició. La partida está guardada y puedes reanudarla ya.";
+  const why =
+    pause.reason === "QUOTA"
+      ? `${model} se quedó sin cuota.`
+      : `El servicio de ${model} no responde.`;
+  const when = pause.retryAt ? `Se podrá reanudar a partir del ${formatDate(pause.retryAt)}.` : "Puedes reanudarla más tarde.";
+  return `${why} La partida está guardada. ${when}`;
+}
+
 /**
  * Motor de sincronización de una partida, compartido por jugador y espectador.
  *
  * Reglas del WebSocket (entrada NO confiable — el árbitro es el REST):
  * - Versión = moveHistory.length del snapshot.
  * - Evento con versión exactamente known+1 → se pinta directamente.
- * - Misma versión con estado distinto → desenlace administrativo (FORFEIT/ABORTED).
+ * - Misma versión con estado distinto → desenlace administrativo (FORFEIT/ABORTED) o pausa.
  * - Versión <= known (eco de la propia jugada, snapshot al reconectar) → se ignora.
  * - Salto sospechoso (> known+1, p. ej. tras una reconexión) → se pide
  *   verificación al árbitro con GET /games/:id.
@@ -42,7 +52,7 @@ function useGameEngine(gameId: string) {
   const apply = useCallback((next: GameSnapshot) => {
     knownRef.current = next;
     setGame(next);
-    // aiLoopRunning solo viene en GET y en el primer mensaje del WS.
+    // aiLoopRunning no viene en las respuestas a jugadas manuales.
     if (next.aiLoopRunning !== undefined) setLoopRunning(next.aiLoopRunning);
     if (isOver(next)) setLoopRunning(false);
   }, []);
@@ -121,7 +131,17 @@ function useGameEngine(gameId: string) {
     }
   }, [gameId]);
 
-  return { game, loadError, moveError, busy, loopRunning, makeMove, onLiveMessage, stopLoop };
+  /** Reanuda la partida en pausa; el nuevo estado llega por el WS. */
+  const resumeLoop = useCallback(async () => {
+    setMoveError(null);
+    try {
+      await resumeAILoop(gameId);
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : "Error inesperado");
+    }
+  }, [gameId]);
+
+  return { game, loadError, moveError, busy, loopRunning, makeMove, onLiveMessage, stopLoop, resumeLoop };
 }
 
 /** id → nombre visible del modelo. */
@@ -143,7 +163,7 @@ interface BoardPanelProps {
 }
 
 function BoardPanel({ engine, gameId, readOnly, liveStatus }: BoardPanelProps) {
-  const { game, loadError, moveError, busy, loopRunning, makeMove, stopLoop } = engine;
+  const { game, loadError, moveError, busy, loopRunning, makeMove, stopLoop, resumeLoop } = engine;
   const names = useProviderNames();
 
   const handleDrop = useCallback(
@@ -196,9 +216,18 @@ function BoardPanel({ engine, gameId, readOnly, liveStatus }: BoardPanelProps) {
       {isAIGame && (
         <p className="players">
           ⚪ <strong>{nameOf(game.whiteProviderId)}</strong> vs ⚫ <strong>{nameOf(game.blackProviderId)}</strong>
-          {loopRunning && !gameOver && (
+          {(loopRunning || game.pause) && !gameOver && (
             <button className="stop" onClick={stopLoop}>⏹ Detener partida IA</button>
           )}
+        </p>
+      )}
+
+      {game.aiMode && <p className="loading">{MODE_LABEL[game.aiMode]}</p>}
+
+      {game.pause && (
+        <p className="status" role="status">
+          {pauseText(game.pause, nameOf(game.pause.providerId))}{" "}
+          <button onClick={resumeLoop}>▶ Reanudar</button>
         </p>
       )}
 
@@ -208,7 +237,7 @@ function BoardPanel({ engine, gameId, readOnly, liveStatus }: BoardPanelProps) {
             id: "board",
             position: game.fen,
             onPieceDrop: readOnly ? undefined : handleDrop,
-            allowDragging: !readOnly && !gameOver && !loopRunning,
+            allowDragging: !readOnly && !gameOver && !loopRunning && !game.pause,
           }}
         />
       </div>

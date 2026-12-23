@@ -1,12 +1,14 @@
 import { AIProviderError, type ChessAIProvider, type ChessAIMoveInput } from './provider.js'
 import {
   applyMoveToGame,
+  clearGamePause,
   getGameView,
   setGameOutcome,
+  setGamePause,
 } from '../services/gameService.js'
-import { IllegalMoveError } from '../chess/gameState.js'
+import { IllegalMoveError, replayGame } from '../chess/gameState.js'
 import type { GameStore } from '../services/gameStore.js'
-import type { GameState, GameOutcome } from '../types.js'
+import type { AIMode, AIMoveNote, GameOutcome, GamePause, GameRecord, GameState, RejectedAttempt, TokenUsage } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 
 /** Salvaguardas y ritmo del loop. Los defaults son de producto: observable. */
@@ -17,8 +19,12 @@ export interface LoopOptions {
   maxMoves: number
   /** Tope de duración total del loop (ms). */
   maxDurationMs: number
-  /** Intentos totales por jugada antes de declarar FORFEIT. */
+  /** Intentos por jugada antes de FORFEIT. Solo cuentan los fallos del modelo. */
   maxAttempts: number
+  /** Espera máxima (ms) por un límite de cuota; si pide más, la partida se pausa. */
+  maxWaitMs: number
+  /** Base (ms) de la espera entre reintentos cuando falla el servicio (×4 cada vez). */
+  retryBaseMs: number
   /** Loops IA simultáneos en todo el servidor (protege las cuotas de API). */
   maxConcurrent: number
 }
@@ -28,8 +34,17 @@ export const DEFAULT_LOOP_OPTIONS: LoopOptions = {
   maxMoves: 150,
   maxDurationMs: 30 * 60 * 1000,
   maxAttempts: 3,
+  maxWaitMs: 90_000,
+  retryBaseMs: 2_000,
   maxConcurrent: 3,
 }
+
+/** Reintentos por jugada ante fallos del servicio antes de pausar la partida. */
+const MAX_SERVICE_RETRIES = 3
+/** Esperas por jugada ante límites por minuto antes de pausar la partida. */
+const MAX_QUOTA_WAITS = 5
+/** Espera si el proveedor limita sin decir cuánto. */
+const DEFAULT_QUOTA_WAIT_MS = 20_000
 
 function loopOptionsFromEnv(overrides?: Partial<LoopOptions>): LoopOptions {
   const env = (name: string, fallback: number) => {
@@ -43,6 +58,8 @@ function loopOptionsFromEnv(overrides?: Partial<LoopOptions>): LoopOptions {
     maxMoves: env('AI_LOOP_MAX_MOVES', DEFAULT_LOOP_OPTIONS.maxMoves),
     maxDurationMs: env('AI_LOOP_MAX_DURATION_MS', DEFAULT_LOOP_OPTIONS.maxDurationMs),
     maxAttempts: env('AI_LOOP_MAX_ATTEMPTS', DEFAULT_LOOP_OPTIONS.maxAttempts),
+    maxWaitMs: env('AI_LOOP_MAX_WAIT_MS', DEFAULT_LOOP_OPTIONS.maxWaitMs),
+    retryBaseMs: DEFAULT_LOOP_OPTIONS.retryBaseMs,
     maxConcurrent: env('AI_LOOP_MAX_CONCURRENT', DEFAULT_LOOP_OPTIONS.maxConcurrent),
     ...overrides,
   }
@@ -51,6 +68,8 @@ function loopOptionsFromEnv(overrides?: Partial<LoopOptions>): LoopOptions {
 export interface StartLoopInput {
   whiteProviderId: string
   blackProviderId: string
+  /** Por defecto 'guided'. */
+  mode?: AIMode
 }
 
 export type StartLoopResult =
@@ -65,8 +84,8 @@ interface Logger {
 
 interface RunningLoop {
   abort: AbortController
-  /** Motivo del corte (manual, apagado...). undefined si nadie lo detuvo. */
-  stopReason?: string
+  /** Quién lo cortó: 'manual' termina la partida; 'shutdown' la deja en pausa. */
+  stoppedBy?: 'manual' | 'shutdown'
   startedAt: number
   /** Promesa del loop en curso (para esperar su cierre en el apagado). */
   done?: Promise<void>
@@ -98,10 +117,45 @@ export function createOrchestrator(deps: {
   /** Validación + arranque asíncrono (no bloquea al llamador más allá de la validación). */
   async function start(gameId: string, input: StartLoopInput): Promise<StartLoopResult> {
     const record = await store.get(gameId)
-    if (!record) {
-      return { ok: false, status: 404, code: 'GAME_NOT_FOUND', message: `No game found with id "${gameId}".` }
+    if (!record) return gameNotFound(gameId)
+    if (record.pause) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'GAME_PAUSED',
+        message: `Game "${gameId}" is paused. Resume it with POST /games/${gameId}/resume-ai-loop.`,
+      }
     }
+    return launch(gameId, record, input, async () => {
+      // La partida queda etiquetada con sus providers (para historial/stats).
+      record.whiteProviderId = input.whiteProviderId
+      record.blackProviderId = input.blackProviderId
+      record.aiMode = input.mode ?? 'guided'
+      await store.save(record)
+    })
+  }
 
+  /** Reanuda una partida en pausa con los mismos modelos y modo. */
+  async function resume(gameId: string): Promise<StartLoopResult> {
+    const record = await store.get(gameId)
+    if (!record) return gameNotFound(gameId)
+    if (!record.pause || !record.whiteProviderId || !record.blackProviderId) {
+      return { ok: false, status: 409, code: 'GAME_NOT_PAUSED', message: `Game "${gameId}" is not paused.` }
+    }
+    const { whiteProviderId, blackProviderId } = record
+    return launch(gameId, record, { whiteProviderId, blackProviderId }, async () => {
+      const state = await clearGamePause(store, gameId)
+      if (state) await publishBestEffort(gameId, state)
+    })
+  }
+
+  /** Comprobaciones y arranque comunes a start y resume. `prepare` persiste el cambio. */
+  async function launch(
+    gameId: string,
+    record: GameRecord,
+    input: StartLoopInput,
+    prepare: () => Promise<void>,
+  ): Promise<StartLoopResult> {
     const white = registry.get(input.whiteProviderId)
     if (!white) {
       return providerNotFound(input.whiteProviderId, 'white')
@@ -111,8 +165,7 @@ export function createOrchestrator(deps: {
       return providerNotFound(input.blackProviderId, 'black')
     }
 
-    const view = await getGameView(store, gameId)
-    if (record.outcome || view?.game.isGameOver()) {
+    if (record.outcome || replayGame(record.moves).isGameOver()) {
       return {
         ok: false,
         status: 400,
@@ -145,10 +198,7 @@ export function createOrchestrator(deps: {
     running.set(gameId, loop)
 
     try {
-      // La partida queda etiquetada con sus providers (para historial/stats).
-      record.whiteProviderId = white.id
-      record.blackProviderId = black.id
-      await store.save(record)
+      await prepare()
     } catch (err) {
       running.delete(gameId)
       throw err
@@ -164,19 +214,31 @@ export function createOrchestrator(deps: {
     return { ok: true }
   }
 
-  /** Corte de un loop en curso (ABORTED con `reason`). true si había uno. */
-  function stop(gameId: string, reason = 'stopped manually'): boolean {
+  /** Corte manual de un loop en curso (ABORTED). true si había uno. */
+  function stop(gameId: string): boolean {
+    return cut(gameId, 'manual')
+  }
+
+  function cut(gameId: string, by: 'manual' | 'shutdown'): boolean {
     const loop = running.get(gameId)
     if (!loop) return false
-    loop.stopReason = reason
+    loop.stoppedBy ??= by
     loop.abort.abort()
     return true
   }
 
-  /** Apagado ordenado: corta todos los loops y espera a que registren su ABORTED. */
-  async function stopAll(reason = 'server shutting down'): Promise<void> {
+  /** Da por terminada (ABORTED) una partida en pausa. true si lo estaba. */
+  async function abandonPaused(gameId: string): Promise<boolean> {
+    const record = await store.get(gameId)
+    if (!record?.pause || running.has(gameId)) return false
+    await finishWith(gameId, { kind: 'ABORTED', reason: 'stopped manually' })
+    return true
+  }
+
+  /** Apagado ordenado: corta todos los loops y espera a que su partida quede en pausa. */
+  async function stopAll(): Promise<void> {
     const pending = [...running.entries()].map(([gameId, loop]) => {
-      stop(gameId, reason)
+      cut(gameId, 'shutdown')
       return loop.done
     })
     await Promise.allSettled(pending)
@@ -185,7 +247,7 @@ export function createOrchestrator(deps: {
   /**
    * Al arrancar el servidor ningún loop está vivo: toda partida IA que quedó
    * en curso (ACTIVE/CHECK con providers) es huérfana de un proceso anterior
-   * → ABORTED. Devuelve cuántas cerró.
+   * que murió sin avisar → en pausa. Devuelve cuántas eran.
    */
   async function recoverOrphans(): Promise<number> {
     const orphans: string[] = []
@@ -199,9 +261,9 @@ export function createOrchestrator(deps: {
       }
     }
     for (const id of orphans) {
-      await setGameOutcome(store, id, { kind: 'ABORTED', reason: 'server restarted', at: new Date().toISOString() })
+      await setGamePause(store, id, { reason: 'RESTART', at: new Date().toISOString() })
     }
-    if (orphans.length) log.warn(`[ai-loop] ${orphans.length} orphan AI game(s) marked ABORTED after restart`)
+    if (orphans.length) log.warn(`[ai-loop] ${orphans.length} orphan AI game(s) paused after restart`)
     return orphans.length
   }
 
@@ -225,29 +287,30 @@ export function createOrchestrator(deps: {
         const color: 'white' | 'black' = isWhite ? 'white' : 'black'
         const provider = isWhite ? white : black
 
-        const asked = await askWithRetries(provider, view.game.fen(), view.game.pgn(), view.game.moves(), color, loop.abort.signal)
-        if (asked.aborted) break
-        if ('forfeit' in asked) {
-          await finishWith(gameId, { kind: 'FORFEIT', loser: color, reason: asked.forfeit })
+        const input: ChessAIMoveInput = {
+          fen: view.game.fen(),
+          pgn: view.game.pgn(),
+          legalMoves: view.game.moves(),
+          color,
+          mode: view.record.aiMode ?? 'guided',
+        }
+        const asked = await askWithRetries(gameId, provider, input, loop.abort.signal)
+        if (asked.kind === 'aborted') break
+        if (asked.kind === 'forfeit') {
+          await finishWith(gameId, { kind: 'FORFEIT', loser: color, reason: asked.reason, rejected: asked.rejected })
+          break
+        }
+        if (asked.kind === 'pause') {
+          const paused = await setGamePause(store, gameId, asked.pause)
+          log.warn(`[ai-loop] game=${gameId} PAUSED (${asked.pause.reason}): ${asked.detail}`)
+          if (paused) await publishBestEffort(gameId, paused)
           break
         }
 
-        // El razonamiento se persiste junto con la jugada (para replay/análisis).
-        const reasonings = (view.record.moveReasonings ??= [])
-        const reasoningEntry = {
-          san: asked.move,
-          by: color,
-          providerId: provider.id,
-          reasoning: asked.reasoning,
-          at: new Date().toISOString(),
-        }
-        reasonings.push(reasoningEntry)
-
         let state: GameState | undefined
         try {
-          state = await applyMoveToGame(store, gameId, asked.move)
+          state = await applyMoveToGame(store, gameId, asked.move, asked.note)
         } catch (err) {
-          reasonings.pop() // la jugada no se aplicó: tampoco su razonamiento
           // El adaptador ya validó contra legalMoves: si el árbitro rechaza
           // igual, es una condición de carrera terminal — FORFEIT defensivo.
           if (err instanceof IllegalMoveError) {
@@ -262,11 +325,16 @@ export function createOrchestrator(deps: {
         await sleep(options.delayMs, loop.abort.signal)
       }
 
-      // Corte (manual o apagado) con la partida aún activa → desenlace administrativo visible.
-      if (loop.stopReason) {
+      // Corte con la partida aún activa: el manual la termina; el apagado la guarda en pausa.
+      if (loop.stoppedBy) {
         const view = await getGameView(store, gameId)
         if (view && !view.record.outcome && !view.game.isGameOver()) {
-          await finishWith(gameId, { kind: 'ABORTED', reason: loop.stopReason })
+          if (loop.stoppedBy === 'manual') {
+            await finishWith(gameId, { kind: 'ABORTED', reason: 'stopped manually' })
+          } else {
+            const paused = await setGamePause(store, gameId, { reason: 'RESTART', at: new Date().toISOString() })
+            if (paused) await publishBestEffort(gameId, paused)
+          }
         }
       }
     } finally {
@@ -276,47 +344,101 @@ export function createOrchestrator(deps: {
   }
 
   type Asked =
-    | { aborted: true }
-    | { aborted: false; move: string; reasoning?: string }
-    | { aborted: false; forfeit: string }
+    | { kind: 'aborted' }
+    | { kind: 'move'; move: string; note: AIMoveNote }
+    | { kind: 'forfeit'; reason: string; rejected: RejectedAttempt[] }
+    | { kind: 'pause'; pause: GamePause; detail: string }
 
-  /** Hasta maxAttempts intentos; cada rechazo vuelve al modelo como feedback. */
+  /**
+   * Pide una jugada distinguiendo quién falla:
+   * - El modelo (ilegal, vacío, ilegible): gasta uno de los maxAttempts, con el
+   *   motivo como feedback. Agotados → FORFEIT.
+   * - El servicio (cuota, red, timeout): espera y repite; si no se recupera →
+   *   pausa. Nunca cuesta la partida.
+   */
   async function askWithRetries(
+    gameId: string,
     provider: ChessAIProvider,
-    fen: string,
-    pgn: string,
-    legalMoves: string[],
-    color: 'white' | 'black',
+    input: ChessAIMoveInput,
     signal: AbortSignal,
   ): Promise<Asked> {
+    const rejected: RejectedAttempt[] = []
+    let usage: TokenUsage | undefined
     let feedback: string | undefined
-    let lastError: AIProviderError | undefined
+    let serviceFailures = 0
+    let quotaWaits = 0
 
-    for (let attempt = 1; attempt <= options.maxAttempts; attempt++) {
-      if (signal.aborted) return { aborted: true }
-
-      const input: ChessAIMoveInput = { fen, pgn, legalMoves, color, feedback }
+    while (!signal.aborted) {
+      const startedAt = performance.now()
       try {
-        const raced = await Promise.race([
-          provider.getMove(input),
-          abortSignal(signal),
-        ])
-        if (raced === ABORTED) return { aborted: true }
-        return { aborted: false, ...raced }
-      } catch (err) {
-        if (err instanceof AIProviderError) {
-          lastError = err
+        const raced = await Promise.race([provider.getMove({ ...input, feedback }), abortSignal(signal)])
+        if (raced === ABORTED) break
+        return {
+          kind: 'move',
+          move: raced.move,
+          note: {
+            providerId: provider.id,
+            reasoning: raced.reasoning,
+            latencyMs: Math.round(performance.now() - startedAt),
+            usage: addUsage(usage, raced.usage),
+            rejected: rejected.length ? rejected : undefined,
+          },
+        }
+      } catch (raw) {
+        const err =
+          raw instanceof AIProviderError
+            ? raw
+            : new AIProviderError('REQUEST_FAILED', provider.id, raw instanceof Error ? raw.message : String(raw), { retriable: false })
+
+        if (err.isModelFault) {
+          rejected.push({ code: err.code, answer: err.details.answer })
+          usage = addUsage(usage, err.details.usage)
           feedback = `[${err.code}] ${err.message}`
+          if (rejected.length >= options.maxAttempts) {
+            return {
+              kind: 'forfeit',
+              rejected,
+              reason: `provider "${provider.id}" failed ${rejected.length} attempts for ${input.color}; last error: [${err.code}] ${err.message}`,
+            }
+          }
           continue
         }
-        lastError = new AIProviderError('REQUEST_FAILED', provider.id, err instanceof Error ? err.message : String(err))
-        feedback = `[REQUEST_FAILED] ${lastError.message}`
+
+        const waitMs = err.code === 'RATE_LIMITED' ? quotaWait(err, quotaWaits++) : serviceWait(err, serviceFailures++)
+        if (waitMs === undefined) return pauseFor(provider, err)
+        log.info(`[ai-loop] game=${gameId} ${provider.id} ${err.code}: retrying in ${waitMs}ms`)
+        await sleep(waitMs, signal)
       }
     }
+    return { kind: 'aborted' }
+  }
 
+  /** ms a esperar por un límite de cuota; undefined si hay que pausar. */
+  function quotaWait(err: AIProviderError, waitsSoFar: number): number | undefined {
+    const { retryAfterMs, daily } = err.details
+    if (waitsSoFar >= MAX_QUOTA_WAITS || (daily && retryAfterMs === undefined)) return undefined
+    const wait = retryAfterMs ?? DEFAULT_QUOTA_WAIT_MS
+    return wait <= options.maxWaitMs ? wait : undefined
+  }
+
+  /** ms a esperar tras un fallo del servicio; undefined si hay que pausar. */
+  function serviceWait(err: AIProviderError, failuresSoFar: number): number | undefined {
+    if (err.details.retriable === false || failuresSoFar >= MAX_SERVICE_RETRIES) return undefined
+    return options.retryBaseMs * 4 ** failuresSoFar
+  }
+
+  function pauseFor(provider: ChessAIProvider, err: AIProviderError): Asked {
+    const { retryAfterMs } = err.details
     return {
-      aborted: false,
-      forfeit: `provider "${provider.id}" failed ${options.maxAttempts} attempts for ${color}; last error: [${lastError?.code ?? 'UNKNOWN'}] ${lastError?.message ?? 'unknown'}`,
+      kind: 'pause',
+      detail: `[${err.code}] ${err.message}`, // solo al log: puede traer datos de la cuenta
+      pause: {
+        reason: err.code === 'RATE_LIMITED' ? 'QUOTA' : 'PROVIDER',
+        providerId: provider.id,
+        code: err.code,
+        at: new Date().toISOString(),
+        retryAt: retryAfterMs === undefined ? undefined : new Date(Date.now() + retryAfterMs).toISOString(),
+      },
     }
   }
 
@@ -331,10 +453,15 @@ export function createOrchestrator(deps: {
   /** Best-effort: un fallo de publicación jamás detiene la partida. */
   async function publishBestEffort(gameId: string, state: GameState): Promise<void> {
     try {
-      await publisher.publish(gameId, state)
+      const over = Boolean(state.outcome) || state.isCheckmate || state.isStalemate || state.isDraw
+      await publisher.publish(gameId, { ...state, aiLoopRunning: !over && !state.pause })
     } catch (err) {
       log.warn(`[ai-loop] publish failed (game continues) game=${gameId}: ${err instanceof Error ? err.message : String(err)}`)
     }
+  }
+
+  function gameNotFound(gameId: string): StartLoopResult {
+    return { ok: false, status: 404, code: 'GAME_NOT_FOUND', message: `No game found with id "${gameId}".` }
   }
 
   function providerNotFound(providerId: string, side: 'white' | 'black'): StartLoopResult {
@@ -346,10 +473,15 @@ export function createOrchestrator(deps: {
     }
   }
 
-  return { start, stop, stopAll, recoverOrphans, isRunning, options }
+  return { start, resume, stop, abandonPaused, stopAll, recoverOrphans, isRunning, options }
 }
 
 export type Orchestrator = ReturnType<typeof createOrchestrator>
+
+function addUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
+  if (!a || !b) return a ?? b
+  return { promptTokens: a.promptTokens + b.promptTokens, completionTokens: a.completionTokens + b.completionTokens }
+}
 
 const ABORTED = Symbol('aborted')
 
