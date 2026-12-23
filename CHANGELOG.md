@@ -7,6 +7,14 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Mejoras de detalle] — 2026-12-23
+
+### Cambiado
+
+- **Tablero 3D**: la pieza se levanta al sostenerla y sigue al ratón o al dedo. Se
+  marca la casilla donde va a caer; si no puede ir ahí, vuelve a la suya. Sigue
+  valiendo tocar la pieza y después el destino.
+
 ## [Etapa 14] — 2026-12-23
 
 ### Añadido
