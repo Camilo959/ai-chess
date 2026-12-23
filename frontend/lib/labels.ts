@@ -1,4 +1,4 @@
-import type { AIMode, GameStatus, GameSummary, MoveQuality, RejectedAttempt } from "./api";
+import type { AIMode, GameStatus, GameSummary, MoveQuality, RejectedAttempt, Tournament, TournamentStatus } from "./api";
 
 export const STATUS_LABEL: Record<GameStatus, string> = {
   ACTIVE: "En juego",
@@ -23,6 +23,29 @@ export const MODE_HELP: Record<AIMode, string> = {
   unguided: "Solo ve la posición. Si propone tres jugadas imposibles seguidas, pierde.",
 };
 
+export const TOURNAMENT_LABEL: Record<TournamentStatus, string> = {
+  RUNNING: "En marcha",
+  PAUSED: "En pausa",
+  FINISHED: "Terminado",
+  CANCELLED: "Cancelado",
+};
+
+/** Quien va primero; varios si empatan. Vacío si aún nadie ha puntuado. */
+export function leaders({ standings }: Tournament): string[] {
+  const [top] = standings;
+  if (!top?.points) return [];
+  return standings.filter((s) => s.points === top.points && s.wins === top.wins).map((s) => s.providerId);
+}
+
+export const ROUNDS_LABEL: Record<1 | 2, string> = { 1: "A una vuelta", 2: "Ida y vuelta" };
+
+export const ROUNDS_HELP: Record<1 | 2, string> = {
+  1: "Cada pareja juega una vez. Tarda la mitad, pero el color influye.",
+  2: "Cada pareja juega dos veces, una con cada color.",
+};
+
+export const WINNER_LABEL = { white: "Ganan blancas", black: "Ganan negras", draw: "Tablas" } as const;
+
 /** Signos habituales en las planillas de ajedrez. */
 export const QUALITY: Record<MoveQuality, { label: string; mark: string }> = {
   inaccuracy: { label: "Imprecisión", mark: "?!" },
@@ -38,9 +61,7 @@ export function moveLabel(moves: string[], ply: number): string {
 
 /** Texto corto del resultado para la fila del historial. */
 export function resultLabel(g: GameSummary): string {
-  if (g.winner === "white") return "Ganan blancas";
-  if (g.winner === "black") return "Ganan negras";
-  if (g.winner === "draw") return "Tablas";
+  if (g.winner) return WINNER_LABEL[g.winner];
   if (g.status === "ACTIVE" || g.status === "CHECK") return "En curso";
   return STATUS_LABEL[g.status];
 }
@@ -55,6 +76,12 @@ export function illegalMoves(rejected: RejectedAttempt[] | undefined): string {
 
 export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** "a las 14:30", o con el día si no es hoy: "el 23 dic, 14:30". */
+export function formatWhen(iso: string): string {
+  const today = new Date(iso).toDateString() === new Date().toDateString();
+  return today ? `a las ${formatTime(iso)}` : `el ${formatDate(iso)}`;
 }
 
 export function formatDate(iso: string): string {

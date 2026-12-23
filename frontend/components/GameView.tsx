@@ -31,9 +31,17 @@ const PROMOTIONS = [
   ["n", "Caballo"],
 ] as const;
 
-function pauseText(pause: GamePause, model: string): string {
-  if (pause.reason === "RESTART") return "El servidor se reinició. La partida está guardada y puedes reanudarla ya.";
-  const why = pause.reason === "QUOTA" ? `${model} se quedó sin cuota.` : `El servicio de ${model} no responde.`;
+function pauseText(pause: GamePause, model: string, inTournament: boolean): string {
+  const causes = {
+    QUOTA: `${model} se quedó sin cuota.`,
+    PROVIDER: `El servicio de ${model} no responde.`,
+    RESTART: "El servidor se reinició.",
+    TIME: "Llegó al tiempo máximo de una sesión.",
+    MANUAL: "El torneo está en pausa.",
+  };
+  const why = causes[pause.reason];
+  if (inTournament) return `${why} La partida está guardada y el torneo la reanudará.`;
+  if (!pause.providerId) return `${why} La partida está guardada y puedes reanudarla ya.`;
   const when = pause.retryAt
     ? `Podrás reanudarla a partir del ${formatDate(pause.retryAt)}.`
     : "Puedes reanudarla más tarde.";
@@ -61,7 +69,7 @@ function resultText(game: GameSnapshot, names: Record<Side, string>, you?: Side)
   if (game.status === "ABORTED") {
     const reason = game.outcome?.reason ?? "";
     if (reason.startsWith("move limit")) return "Terminada sin resultado: llegó al máximo de jugadas.";
-    if (reason.startsWith("time limit")) return "Terminada sin resultado: llegó al tiempo máximo.";
+    if (reason.startsWith("time limit")) return "Terminada sin resultado: llegó al tiempo máximo."; // hasta la Etapa 12
     return "Partida detenida, sin resultado.";
   }
   return `${STATUS_LABEL[game.status]}.`;
@@ -129,7 +137,8 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const turn = total % 2 ? "b" : "w";
   const participating = !readOnly && !isAIGame && !over && !game.pause;
   const canMove = participating && !busy && !loopRunning && !reviewing && (!you || you[0] === turn);
-  const inCharge = isAIGame || !readOnly; // al espectador de una partida ajena no se le ofrece pararla
+  // Ni la partida de otra persona ni la de un torneo se paran desde aquí.
+  const inCharge = !game.tournamentId && (isAIGame || !readOnly);
   const last = moves[ply - 1];
   const toMove = ply % 2 ? "negras" : "blancas";
 
@@ -222,7 +231,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
         <div aria-live="polite">
           {over && <p className="notice">{resultText(game, names, you)}</p>}
           {!over && !sending && game.status === "CHECK" && <p className="notice notice-check">Jaque</p>}
-          {game.pause && !over && <p className="notice">{pauseText(game.pause, nameOf(game.pause.providerId))}</p>}
+          {game.pause && !over && <p className="notice">{pauseText(game.pause, nameOf(game.pause.providerId), Boolean(game.tournamentId))}</p>}
           {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
 
@@ -255,7 +264,8 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
               <button type="button" autoFocus onClick={() => setResigning(false)}>Seguir jugando</button>
             </>
           )}
-          {over && <Link className="button primary" href="/">Nueva partida</Link>}
+          {game.tournamentId && <Link className="button" href={`/tournaments/${game.tournamentId}`}>Ver torneo</Link>}
+          {over && !game.tournamentId && <Link className="button primary" href="/">Nueva partida</Link>}
           {over && total > 0 && !fullyAnalyzed && (
             <button type="button" disabled={analyzing} onClick={analyse}>
               {analyzing ? `Analizando ${Math.max(0, analyzed - 1)} de ${total}` : "Analizar con Stockfish"}
