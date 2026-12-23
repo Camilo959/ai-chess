@@ -303,13 +303,6 @@ describe('orchestrator: control manual y endpoints', () => {
     expect(human.statusCode).toBe(409)
     expect(human.json().error).toBe('AI_LOOP_IN_PROGRESS')
 
-    const aiMove = await app.inject({
-      method: 'POST',
-      url: `/games/${id}/ai-move`,
-      payload: { providerId: 'black-ai' },
-    })
-    expect(aiMove.statusCode).toBe(409)
-
     const during = await getState(app, id)
     expect(during.aiLoopRunning).toBe(true)
 

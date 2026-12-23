@@ -83,7 +83,8 @@ razonamientos y la valoración de Stockfish (`[%eval]`). Se abre en cualquier pr
   "fen": "rnbqkbnr/pppp...",     // posición actual
   "pgn": "1. e4 e5 2. Nf3",      // historial en PGN
   "turn": "b",                   // "w" | "b"
-  "status": "ACTIVE",            // ACTIVE | CHECK | CHECKMATE | STALEMATE | DRAW
+  "status": "ACTIVE",            // también CHECK, CHECKMATE, STALEMATE, DRAW, FORFEIT,
+                                 // ABORTED, ADJUDICATED, RESIGNED y PAUSED
   "inCheck": false,
   "isCheckmate": false,
   "isDraw": false,
@@ -104,17 +105,15 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 400  | `INVALID_REQUEST`    | El cuerpo no cumple el schema (falta `move`, ...) |
 | 404  | `GAME_NOT_FOUND`     | No existe partida con ese id                      |
 | 404  | `UNKNOWN_AI_PROVIDER`| `providerId` no está declarado en la config       |
-| 409  | `AI_LOOP_IN_PROGRESS`| Hay un loop IA en curso: la partida la llevan las IAs |
+| 409  | `AI_LOOP_IN_PROGRESS`| Hay una IA pensando su jugada                     |
+| 409  | `NOT_YOUR_TURN`      | El turno es de una IA                             |
+| 409  | `GAME_ALREADY_STARTED`| La partida ya tiene jugadores asignados          |
+| 409  | `CANNOT_RESIGN`      | La partida terminó o no es de una persona contra una IA |
 | 409  | `LOOP_ALREADY_RUNNING`| Ya hay un loop para esa partida                  |
 | 409  | `GAME_PAUSED`        | La partida IA está en pausa: hay que reanudarla o detenerla |
 | 409  | `GAME_NOT_PAUSED`    | Se intentó reanudar una partida que no está en pausa |
 | 409  | `GAME_NOT_OVER`      | Se pidió analizar una partida que se está jugando |
 | 503  | `ANALYSIS_UNAVAILABLE` | Stockfish está apagado (`ENGINE_NODES=0`)      |
-| 429  | `AI_RATE_LIMITED`    | El proveedor de IA rechazó la petición por cuota  |
-| 502  | `AI_REQUEST_FAILED`  | Red/HTTP/ falta la API key del proveedor          |
-| 502  | `AI_EMPTY_RESPONSE` / `AI_MALFORMED_RESPONSE` | El modelo no respondió algo utilizable |
-| 502  | `AI_ILLEGAL_MOVE`    | La jugada del modelo no está en la lista de legales (tablero intacto) |
-| 504  | `AI_TIMEOUT`         | El proveedor no respondió dentro del timeout      |
 | 500  | `INTERNAL_ERROR`     | Error inesperado del servidor                     |
 
 ## Loop autónomo IA vs IA (Etapa 4)
@@ -137,8 +136,7 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
 - `GET /games/:id` incluye `aiLoopRunning` y, si procede, `pause`, `lastNote`
   (razonamiento y datos de la última jugada de IA) y `aiWait` (hasta cuándo
   espera cuota la IA que tiene el turno).
-- Mientras el loop corre, `POST /move` y `POST /ai-move` responden
-  **409 `AI_LOOP_IN_PROGRESS`**.
+- Mientras el loop corre, `POST /move` responde **409 `AI_LOOP_IN_PROGRESS`**.
 - **Reintentos**: hasta `AI_LOOP_MAX_ATTEMPTS` (3) por jugada; cada rechazo
   vuelve al modelo como `feedback` en el prompt. Agotados → **FORFEIT**
   (derrota del bando correspondiente, estado terminal). Solo cuentan los fallos
@@ -159,6 +157,27 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
   `AI_LOOP_MAX_MOVES` (150), `AI_LOOP_MAX_DURATION_MS` (1800000),
   `AI_LOOP_MAX_ATTEMPTS` (3), `AI_LOOP_MAX_WAIT_MS` (90000).
 
+## Persona contra IA (Etapa 12)
+
+```bash
+curl -X POST http://localhost:3000/games/<id>/start-vs-ai \
+  -H "Content-Type: application/json" \
+  -d '{"providerId": "gemini", "humanColor": "white", "mode": "guided"}'
+
+curl -X POST http://localhost:3000/games/<id>/resign
+```
+
+La partida guarda un solo proveedor; el otro bando es la persona, que juega con
+`POST /move`. La IA contesta sola: la respuesta trae `aiLoopRunning: true` y su
+jugada llega por el WebSocket.
+
+- Valen los mismos reintentos, esperas y pausas que entre IAs. No hay tope de
+  jugadas ni victoria por ventaja, y no ocupa cupo de `AI_LOOP_MAX_CONCURRENT`.
+- Stockfish no valora nada hasta que la partida termina.
+- En `GET /stats` va aparte, en `versusHumans`; el resto solo cuenta partidas
+  entre IAs.
+- Tras un reinicio queda en pausa solo si le tocaba a la IA.
+
 ## Análisis con Stockfish (Etapa 11)
 
 El backend abre [Stockfish](https://github.com/nmrugg/stockfish.js) (GPL-3.0,
@@ -166,7 +185,7 @@ paquete `stockfish`) como proceso aparte y habla con él por el protocolo UCI. N
 gasta cuota de IA.
 
 - **Partidas entre IAs**: valora cada jugada en la pausa entre turnos.
-- **Partidas manuales**: se analizan solas al terminar.
+- **Partidas con personas**: se analizan solas al terminar.
 - **Partidas antiguas**: `POST /games/:id/analysis` → 202. Solo si ya terminaron
   (si no, 409 `GAME_NOT_OVER`).
 
@@ -191,8 +210,7 @@ de API de los modelos.
 | Protección | Respuesta | Variable (default) |
 |---|---|---|
 | Loops IA simultáneos en el servidor | 429 `TOO_MANY_AI_LOOPS` | `AI_LOOP_MAX_CONCURRENT` (3) |
-| `POST /start-ai-loop` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
-| `POST /ai-move` por IP | 429 `RATE_LIMITED` | `RATE_AI_MOVES_PER_MINUTE` (10/min) |
+| `POST /start-ai-loop`, `/start-vs-ai` y `/resume-ai-loop` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
 | `POST /analysis` por IP | 429 `RATE_LIMITED` | `RATE_ANALYSES_PER_HOUR` (20/h) |
 | `POST /games` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
 | `POST /move` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
@@ -266,14 +284,6 @@ completions** se conecta agregando UNA entrada a
   (`gameService.applyMoveToGame`) que usa `POST /move` — el árbitro juzga dos
   veces, defensa en profundidad.
 
-Endpoint temporal de prueba:
-
-```bash
-curl -X POST http://localhost:3000/games/<id>/ai-move \
-  -H "Content-Type: application/json" \
-  -d '{"providerId": "gemini"}'
-```
-
 Script manual (llamadas reales, una por proveedor configurado):
 
 ```bash
@@ -288,7 +298,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 119 tests):
+Cobertura (Vitest, 131 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -302,13 +312,14 @@ Cobertura (Vitest, 119 tests):
 - `tests/ai-provider.test.ts` — adaptador OpenAI-compatible con HTTP mockeado:
   function calling con enum, fallback JSON (con markdown), jugada fuera de
   legales, timeout, respuestas vacías/malformadas, HTTP de error, API key
-  ausente, endpoint `/ai-move` (aplicar/502/504/404) y genericidad con una
-  tercera entrada de configuración ficticia.
+  ausente y genericidad con una entrada de configuración ficticia.
 - `tests/orchestrator.test.ts` — loop IA-vs-IA con providers guionizados:
   alternancia de turnos, reintento con feedback, FORFEIT al agotar intentos
   (y bloqueo de jugadas posteriores), parada por jaque mate, topes de
   jugadas/tiempo, publish best-effort ante publisher caído, stop manual con
   provider colgado, 409s de los endpoints y `aiLoopRunning`.
+- `tests/human.test.ts` — persona contra IA: turnos, rendirse, pausas, análisis
+  solo al final y estadísticas aparte.
 - `tests/live.test.ts` — hub y ruta WebSocket.
 - `tests/quota.test.ts` — límites de cuota, pausa y reanudación, telemetría y
   modos con o sin lista de jugadas.

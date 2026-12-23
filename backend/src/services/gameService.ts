@@ -25,6 +25,17 @@ export interface GameView {
   game: Chess
 }
 
+/** Bando que lleva la persona en una partida contra una IA; undefined en las demás. */
+export function humanSide(game: { whiteProviderId?: string; blackProviderId?: string }): 'white' | 'black' | undefined {
+  if (Boolean(game.whiteProviderId) === Boolean(game.blackProviderId)) return undefined
+  return game.whiteProviderId ? 'black' : 'white'
+}
+
+/** Provider al que le toca mover tras `plies` jugadas; undefined si mueve una persona. */
+export function aiToMove(game: { whiteProviderId?: string; blackProviderId?: string }, plies: number): string | undefined {
+  return plies % 2 ? game.blackProviderId : game.whiteProviderId
+}
+
 /** Carga una partida reconstruyéndola desde el historial. undefined si no existe. */
 export async function getGameView(store: GameStore, id: string): Promise<GameView | undefined> {
   const record = await store.get(id)
@@ -43,8 +54,8 @@ function markTerminal(record: GameRecord, status: GameStatus, winner?: 'white' |
 
 /**
  * Aplica una jugada (SAN o UCI) validada por el árbitro y persiste el historial.
- * Servicio interno compartido por POST /move, POST /ai-move y el loop de la
- * Etapa 4 — nunca HTTP interno.
+ * Servicio interno compartido por POST /move y el loop de las IAs — nunca HTTP
+ * interno.
  *
  * `note` (jugadas de IA) se guarda en la misma escritura que la jugada: el
  * record de un store real es una copia, y lo que se añada fuera se pierde.
@@ -101,7 +112,7 @@ export async function setGameOutcome(
   record.outcome = outcome
   record.pause = undefined
   record.lastStatus = outcome.kind
-  if (outcome.kind === 'FORFEIT') {
+  if (outcome.kind === 'FORFEIT' || outcome.kind === 'RESIGNED') {
     record.winner = outcome.loser === 'white' ? 'black' : 'white'
   } else if (outcome.kind === 'ADJUDICATED') {
     record.winner = outcome.winner

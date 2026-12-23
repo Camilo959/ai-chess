@@ -10,7 +10,9 @@ import type {
   ListGamesResult,
   SideAnalysis,
   StatsOptions,
+  VersusHumans,
 } from '../types.js'
+import { humanSide } from './gameService.js'
 
 /**
  * Abstracción de persistencia de partidas (contrato ASÍNCRONO desde la
@@ -85,7 +87,8 @@ export class InMemoryGameStore implements GameStore {
   }
 
   async stats(options: StatsOptions = {}): Promise<GameStats> {
-    const all = [...this.games.values()].filter((g) => !options.mode || g.aiMode === options.mode)
+    const ofMode = [...this.games.values()].filter((g) => !options.mode || g.aiMode === options.mode)
+    const all = ofMode.filter((g) => g.whiteProviderId && g.blackProviderId)
     const finished = all.filter((g) => g.winner !== undefined)
 
     const providers = new Set<string>()
@@ -116,6 +119,7 @@ export class InMemoryGameStore implements GameStore {
     return {
       byProvider,
       headToHead,
+      versusHumans: versusHumans(ofMode),
       totals: {
         games: all.length,
         finished: finished.length,
@@ -145,6 +149,22 @@ export function toSummary(g: GameRecord): GameSummary {
 
 function recordStatus(g: GameRecord): GameStatus {
   return g.outcome?.kind ?? g.lastStatus ?? 'ACTIVE'
+}
+
+function versusHumans(games: GameRecord[]): VersusHumans[] {
+  const rows = new Map<string, VersusHumans>()
+  for (const g of games) {
+    const human = humanSide(g)
+    if (!human) continue
+    const providerId = (g.whiteProviderId ?? g.blackProviderId)!
+    const row = rows.get(providerId) ?? { providerId, games: 0, wins: 0, losses: 0, draws: 0 }
+    rows.set(providerId, row)
+    row.games++
+    if (g.winner === 'draw') row.draws++
+    else if (g.winner === human) row.losses++
+    else if (g.winner) row.wins++
+  }
+  return [...rows.values()].sort((a, b) => b.games - a.games)
 }
 
 /** Bandos que llevó un modelo: los dos si jugó contra sí mismo. */

@@ -132,7 +132,6 @@ describe('rate-limit por IP', () => {
       rateLimits: {
         createGame: { max: 2, timeWindow: '1 minute' },
         move: { max: 100, timeWindow: '1 minute' },
-        aiMove: { max: 100, timeWindow: '1 minute' },
         startAILoop: { max: 100, timeWindow: '1 minute' },
       },
     })

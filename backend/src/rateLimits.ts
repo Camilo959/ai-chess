@@ -17,8 +17,6 @@ export function routeLimits() {
   return {
     /** Lanzar partidas IA: lo más caro (decenas de llamadas a la API por partida). */
     startAILoop: { max: envInt('RATE_AI_LOOPS_PER_HOUR', 10), timeWindow: '1 hour' },
-    /** Una jugada IA suelta: una llamada a la API. */
-    aiMove: { max: envInt('RATE_AI_MOVES_PER_MINUTE', 10), timeWindow: '1 minute' },
     /** Analizar una partida terminada: hasta un par de minutos de CPU. */
     analysis: { max: envInt('RATE_ANALYSES_PER_HOUR', 20), timeWindow: '1 hour' },
     createGame: { max: envInt('RATE_GAMES_PER_MINUTE', 30), timeWindow: '1 minute' },

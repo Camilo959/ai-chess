@@ -1,12 +1,13 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify'
 import { Chess } from 'chess.js'
-import { IllegalMoveError, deriveStatus, toState } from '../chess/gameState.js'
+import { IllegalMoveError, toState } from '../chess/gameState.js'
 import { exportPgn } from '../chess/pgn.js'
-import { AIProviderError, type ChessAIProvider } from '../ai/provider.js'
+import type { ChessAIProvider } from '../ai/provider.js'
 import type { Orchestrator } from '../ai/orchestrator.js'
 import type { Analyst } from '../engine/analyst.js'
 import {
   GameOverError,
+  aiToMove,
   applyMoveToGame,
   getGameView,
 } from '../services/gameService.js'
@@ -24,21 +25,23 @@ const moveBodySchema = {
   additionalProperties: false,
 } as const
 
-const aiMoveBodySchema = {
-  type: 'object',
-  required: ['providerId'],
-  properties: {
-    providerId: { type: 'string', minLength: 1, maxLength: 64 },
-  },
-  additionalProperties: false,
-} as const
-
 const startLoopBodySchema = {
   type: 'object',
   required: ['whiteProviderId', 'blackProviderId'],
   properties: {
     whiteProviderId: { type: 'string', minLength: 1, maxLength: 64 },
     blackProviderId: { type: 'string', minLength: 1, maxLength: 64 },
+    mode: { type: 'string', enum: ['guided', 'unguided'] },
+  },
+  additionalProperties: false,
+} as const
+
+const startVersusBodySchema = {
+  type: 'object',
+  required: ['providerId', 'humanColor'],
+  properties: {
+    providerId: { type: 'string', minLength: 1, maxLength: 64 },
+    humanColor: { type: 'string', enum: ['white', 'black'] },
     mode: { type: 'string', enum: ['guided', 'unguided'] },
   },
   additionalProperties: false,
@@ -56,22 +59,12 @@ const listQuerySchema = {
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     offset: { type: 'integer', minimum: 0 },
     providerId: { type: 'string', minLength: 1, maxLength: 64 },
-    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'PAUSED'] },
+    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'RESIGNED', 'PAUSED'] },
   },
   additionalProperties: false,
 } as const
 
-const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'PAUSED']
-
-/** Errores de IA → HTTP. El prefijo AI_ distingue de los errores del jugador. */
-const AI_HTTP_STATUS: Record<AIProviderError['code'], number> = {
-  REQUEST_FAILED: 502,
-  TIMEOUT: 504,
-  RATE_LIMITED: 429,
-  EMPTY_RESPONSE: 502,
-  MALFORMED_RESPONSE: 502,
-  ILLEGAL_MOVE: 502,
-}
+const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'RESIGNED', 'PAUSED']
 
 function gameNotFound(reply: FastifyReply, id: string) {
   return reply.code(404).send({
@@ -108,16 +101,6 @@ export function buildGameRoutes(
       publisher.publish(id, state).catch((err) => app.log.warn(`[live] publish failed game=${id}: ${err}`))
     }
 
-    /** Analiza la partida entera sin hacer esperar a nadie; el avance llega por el WebSocket. */
-    const analyseInBackground = (id: string) => {
-      const announce = async () => {
-        const view = await getGameView(store, id)
-        if (view) broadcast(id, toState(view.record, view.game))
-      }
-      const report = () => void announce().catch((err) => app.log.warn(`[analysis] announce failed game=${id}: ${err}`))
-      void analyst?.update(id, report).then(report)
-    }
-
     app.post('/games', { config: limited((l) => l.createGame) }, async (_request, reply) => {
       const record = await store.create()
       const game = new Chess()
@@ -141,90 +124,23 @@ export function buildGameRoutes(
           })
         }
 
+        // Nadie mueve por la IA, aunque aún no esté pensando.
+        const aiPlayer = aiToMove(record, record.moves.length)
+        if (aiPlayer && !record.outcome) {
+          return reply.code(409).send({ error: 'NOT_YOUR_TURN', message: `It is the turn of the AI player "${aiPlayer}".` })
+        }
+
         try {
           const state = await applyMoveToGame(store, id, request.body.move)
           if (!state) return gameNotFound(reply, id)
-          broadcast(id, state)
-          if (state.isCheckmate || state.isStalemate || state.isDraw) analyseInBackground(id)
-          return reply.send(state)
+          if (state.isCheckmate || state.isStalemate || state.isDraw) orchestrator.analyseInBackground(id)
+          else await orchestrator.reply(id)
+          const live = { ...state, aiLoopRunning: orchestrator.isRunning(id) }
+          broadcast(id, live)
+          return reply.send(live)
         } catch (error) {
           if (error instanceof IllegalMoveError) {
             return reply.code(400).send({ error: 'ILLEGAL_MOVE', message: error.message })
-          }
-          if (error instanceof GameOverError) {
-            return reply.code(400).send({ error: 'GAME_ALREADY_OVER', message: error.message })
-          }
-          throw error
-        }
-      },
-    )
-
-    /**
-     * TEMPORAL (Etapa 3): pide una jugada a un proveedor de IA y la aplica
-     * reutilizando el mismo servicio interno que POST /move.
-     */
-    app.post<{ Params: { id: string }; Body: { providerId: string } }>(
-      '/games/:id/ai-move',
-      { schema: { body: aiMoveBodySchema }, config: limited((l) => l.aiMove) },
-      async (request, reply) => {
-        const { providerId } = request.body
-        const provider = aiRegistry.get(providerId)
-        if (!provider) {
-          return reply.code(404).send({
-            error: 'UNKNOWN_AI_PROVIDER',
-            message: `No AI provider with id "${providerId}". Configured: ${[...aiRegistry.keys()].join(', ')}.`,
-          })
-        }
-
-        const view = await getGameView(store, request.params.id)
-        if (!view) return gameNotFound(reply, request.params.id)
-        if (view.record.pause) return gamePaused(reply, request.params.id)
-
-        if (orchestrator.isRunning(request.params.id)) {
-          return reply.code(409).send({
-            error: 'AI_LOOP_IN_PROGRESS',
-            message: `An AI loop is running for game "${request.params.id}"; individual ai-moves are disabled until it stops.`,
-          })
-        }
-
-        if (view.game.isGameOver()) {
-          return reply.code(400).send({
-            error: 'GAME_ALREADY_OVER',
-            message: `Game "${view.record.id}" is already over (${deriveStatus(view.game)}); no more moves can be applied.`,
-          })
-        }
-
-        let result: { move: string; reasoning?: string }
-        try {
-          result = await provider.getMove({
-            fen: view.game.fen(),
-            pgn: view.game.pgn(),
-            legalMoves: view.game.moves(),
-            color: view.game.turn() === 'w' ? 'white' : 'black',
-          })
-        } catch (error) {
-          if (error instanceof AIProviderError) {
-            return reply.code(AI_HTTP_STATUS[error.code]).send({
-              error: `AI_${error.code}`,
-              message: `[${error.providerId}] ${error.message}`,
-            })
-          }
-          throw error
-        }
-
-        // El adaptador ya validó contra legalMoves; esto es defensa en
-        // profundidad: el mismo árbitro vuelve a juzgar al aplicar.
-        try {
-          const state = await applyMoveToGame(store, request.params.id, result.move)
-          if (!state) return gameNotFound(reply, request.params.id)
-          broadcast(request.params.id, state)
-          return reply.send(state)
-        } catch (error) {
-          if (error instanceof IllegalMoveError) {
-            return reply.code(502).send({
-              error: 'AI_ILLEGAL_MOVE',
-              message: `[${provider.id}] The model returned "${result.move}", which the referee rejected: ${error.message}`,
-            })
           }
           if (error instanceof GameOverError) {
             return reply.code(400).send({ error: 'GAME_ALREADY_OVER', message: error.message })
@@ -252,6 +168,29 @@ export function buildGameRoutes(
         })
       },
     )
+
+    /** Una persona contra una IA. Si la IA lleva blancas, empieza a pensar ya. */
+    app.post<{ Params: { id: string }; Body: { providerId: string; humanColor: 'white' | 'black'; mode?: AIMode } }>(
+      '/games/:id/start-vs-ai',
+      { schema: { body: startVersusBodySchema }, config: limited((l) => l.startAILoop) },
+      async (request, reply) => {
+        const { providerId, humanColor, mode } = request.body
+        const side = humanColor === 'white' ? { blackProviderId: providerId } : { whiteProviderId: providerId }
+        const result = await orchestrator.start(request.params.id, { ...side, mode })
+        if (!result.ok) {
+          return reply.code(result.status).send({ error: result.code, message: result.message })
+        }
+        return reply.code(202).send({ started: true, gameId: request.params.id, providerId, humanColor, mode: mode ?? 'guided' })
+      },
+    )
+
+    /** Se rinde la persona que juega contra una IA. */
+    app.post<{ Params: { id: string } }>('/games/:id/resign', async (request, reply) => {
+      const { id } = request.params
+      if (!(await store.get(id))) return gameNotFound(reply, id)
+      if (await orchestrator.resign(id)) return reply.send({ resigned: true })
+      return reply.code(409).send({ error: 'CANNOT_RESIGN', message: `Game "${id}" is over or is not played against an AI.` })
+    })
 
     /** Reanuda una partida IA en pausa. Comparte límite con start: gasta la misma cuota. */
     app.post<{ Params: { id: string } }>(
@@ -302,7 +241,7 @@ export function buildGameRoutes(
         if (!view.record.outcome && !view.game.isGameOver()) {
           return reply.code(409).send({ error: 'GAME_NOT_OVER', message: `Game "${id}" is still being played.` })
         }
-        analyseInBackground(id)
+        orchestrator.analyseInBackground(id)
         return reply.code(202).send({ analyzing: true, gameId: id })
       },
     )

@@ -2,7 +2,7 @@
 export type PlayerColor = 'w' | 'b'
 
 /** Estado agregado de la partida, derivado de la posición actual o de un
- *  desenlace administrativo (FORFEIT/ABORTED/ADJUDICATED) fijado sobre el record. */
+ *  desenlace administrativo (GameOutcome) fijado sobre el record. */
 export type GameStatus =
   | 'ACTIVE'
   | 'CHECK'
@@ -12,6 +12,7 @@ export type GameStatus =
   | 'FORFEIT'
   | 'ABORTED'
   | 'ADJUDICATED'
+  | 'RESIGNED'
   | 'PAUSED'
 
 /**
@@ -68,11 +69,12 @@ export interface AIWait {
  * Desenlace administrativo (no surge de la posición de ajedrez):
  * - FORFEIT: una IA agotó sus intentos de producir una jugada legal.
  * - ADJUDICATED: la decidió Stockfish (ventaja aplastante o tope de jugadas).
+ * - RESIGNED: se rindió la persona que jugaba contra una IA.
  * - ABORTED: salvaguardas del loop (tope de tiempo, o de jugadas sin Stockfish) o stop manual.
  */
 export interface GameOutcome {
-  kind: 'FORFEIT' | 'ABORTED' | 'ADJUDICATED'
-  /** En FORFEIT: el bando que perdió. */
+  kind: 'FORFEIT' | 'ABORTED' | 'ADJUDICATED' | 'RESIGNED'
+  /** En FORFEIT y RESIGNED: el bando que perdió. */
   loser?: 'white' | 'black'
   /** En ADJUDICATED: el resultado y la regla que se aplicó. */
   winner?: 'white' | 'black' | 'draw'
@@ -136,7 +138,7 @@ export interface GameState {
   legalMoves: string[]
   /** Historial completo de la partida en SAN, en orden. */
   moveHistory: string[]
-  /** Providers de IA que juegan cada bando (si la partida es IA-vs-IA). */
+  /** Providers de IA que juegan cada bando. Con uno solo, el otro lo lleva una persona. */
   whiteProviderId?: string
   blackProviderId?: string
   aiMode?: AIMode
@@ -186,7 +188,7 @@ export interface GameRecord {
   moves: string[]
   /** Desenlace administrativo; undefined mientras se juega. */
   outcome?: GameOutcome
-  /** Providers de IA si la partida la juegan IAs (fijado por start-ai-loop). */
+  /** Providers de IA de cada bando. Con uno solo, el otro lo lleva una persona. */
   whiteProviderId?: string
   blackProviderId?: string
   aiMode?: AIMode
@@ -263,14 +265,25 @@ export interface HeadToHeadStats {
   draws: number
 }
 
+/** Resultados de un modelo contra personas, desde el lado del modelo. */
+export interface VersusHumans {
+  providerId: string
+  games: number
+  wins: number
+  losses: number
+  draws: number
+}
+
 export interface StatsOptions {
   /** Solo partidas IA de este modo; sin él, todas las partidas. */
   mode?: AIMode
 }
 
+/** Todo sobre partidas entre IAs, salvo versusHumans. */
 export interface GameStats {
   byProvider: ProviderStats[]
   headToHead: HeadToHeadStats[]
+  versusHumans: VersusHumans[]
   totals: {
     games: number
     finished: number
