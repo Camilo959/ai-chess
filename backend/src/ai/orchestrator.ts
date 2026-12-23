@@ -6,9 +6,9 @@ import {
   setGameOutcome,
   setGamePause,
 } from '../services/gameService.js'
-import { IllegalMoveError, replayGame } from '../chess/gameState.js'
+import { IllegalMoveError, replayGame, toState } from '../chess/gameState.js'
 import type { GameStore } from '../services/gameStore.js'
-import type { AIMode, AIMoveNote, GameOutcome, GamePause, GameRecord, GameState, RejectedAttempt, TokenUsage } from '../types.js'
+import type { AIMode, AIMoveNote, AIWait, GameOutcome, GamePause, GameRecord, GameState, RejectedAttempt, TokenUsage } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 
 /** Salvaguardas y ritmo del loop. Los defaults son de producto: observable. */
@@ -43,6 +43,8 @@ export const DEFAULT_LOOP_OPTIONS: LoopOptions = {
 const MAX_SERVICE_RETRIES = 3
 /** Esperas por jugada ante límites por minuto antes de pausar la partida. */
 const MAX_QUOTA_WAITS = 5
+/** Esperas más cortas que esto no se anuncian a los espectadores. */
+const MIN_ANNOUNCED_WAIT_MS = 3_000
 /** Espera si el proveedor limita sin decir cuánto. */
 const DEFAULT_QUOTA_WAIT_MS = 20_000
 
@@ -87,6 +89,8 @@ interface RunningLoop {
   /** Quién lo cortó: 'manual' termina la partida; 'shutdown' la deja en pausa. */
   stoppedBy?: 'manual' | 'shutdown'
   startedAt: number
+  /** Espera en curso por cuota o caída del proveedor. */
+  wait?: AIWait
   /** Promesa del loop en curso (para esperar su cierre en el apagado). */
   done?: Promise<void>
 }
@@ -112,6 +116,11 @@ export function createOrchestrator(deps: {
 
   function isRunning(gameId: string): boolean {
     return running.has(gameId)
+  }
+
+  /** Espera en curso de una partida, para que el espectador sepa por qué no se mueve. */
+  function waitOf(gameId: string): AIWait | undefined {
+    return running.get(gameId)?.wait
   }
 
   /** Validación + arranque asíncrono (no bloquea al llamador más allá de la validación). */
@@ -407,10 +416,29 @@ export function createOrchestrator(deps: {
         const waitMs = err.code === 'RATE_LIMITED' ? quotaWait(err, quotaWaits++) : serviceWait(err, serviceFailures++)
         if (waitMs === undefined) return pauseFor(provider, err)
         log.info(`[ai-loop] game=${gameId} ${provider.id} ${err.code}: retrying in ${waitMs}ms`)
-        await sleep(waitMs, signal)
+        await waitFor(gameId, provider.id, err, waitMs, signal)
       }
     }
     return { kind: 'aborted' }
+  }
+
+  async function waitFor(gameId: string, providerId: string, err: AIProviderError, ms: number, signal: AbortSignal) {
+    const loop = running.get(gameId)
+    if (loop && ms >= MIN_ANNOUNCED_WAIT_MS) {
+      loop.wait = {
+        providerId,
+        reason: err.code === 'RATE_LIMITED' ? 'QUOTA' : 'PROVIDER',
+        until: new Date(Date.now() + ms).toISOString(),
+      }
+      await publishCurrent(gameId)
+    }
+    await sleep(ms, signal)
+    if (loop) loop.wait = undefined
+  }
+
+  async function publishCurrent(gameId: string): Promise<void> {
+    const view = await getGameView(store, gameId)
+    if (view) await publishBestEffort(gameId, toState(view.record, view.game))
   }
 
   /** ms a esperar por un límite de cuota; undefined si hay que pausar. */
@@ -454,7 +482,7 @@ export function createOrchestrator(deps: {
   async function publishBestEffort(gameId: string, state: GameState): Promise<void> {
     try {
       const over = Boolean(state.outcome) || state.isCheckmate || state.isStalemate || state.isDraw
-      await publisher.publish(gameId, { ...state, aiLoopRunning: !over && !state.pause })
+      await publisher.publish(gameId, { ...state, aiLoopRunning: !over && !state.pause, aiWait: waitOf(gameId) })
     } catch (err) {
       log.warn(`[ai-loop] publish failed (game continues) game=${gameId}: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -473,7 +501,7 @@ export function createOrchestrator(deps: {
     }
   }
 
-  return { start, resume, stop, abandonPaused, stopAll, recoverOrphans, isRunning, options }
+  return { start, resume, stop, abandonPaused, stopAll, recoverOrphans, isRunning, waitOf, options }
 }
 
 export type Orchestrator = ReturnType<typeof createOrchestrator>

@@ -27,7 +27,7 @@ export function buildLiveRoutes(store: GameStore, hub: GameHub, orchestrator: Or
         socket.close(WS_GAME_NOT_FOUND, 'game not found')
         return
       }
-      const state = { ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(id) }
+      const state = { ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(id), aiWait: orchestrator.waitOf(id) }
       socket.send(toLiveMessage(state))
     })
   }

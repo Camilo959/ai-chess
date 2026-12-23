@@ -12,7 +12,7 @@ import type { OpenAICompatibleConfig } from './openaiCompatible.js'
 export const providerConfigs: OpenAICompatibleConfig[] = [
   {
     id: 'gemini',
-    displayName: 'Google Gemini 3.5 Flash Lite',
+    displayName: 'Gemini 3.5 Flash-Lite',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
     apiKeyEnvVar: 'GEMINI_API_KEY',
     model: 'gemini-3.5-flash-lite',
@@ -23,7 +23,7 @@ export const providerConfigs: OpenAICompatibleConfig[] = [
   },
   {
     id: 'groq',
-    displayName: 'Groq · GPT-OSS 120B',
+    displayName: 'GPT-OSS 120B',
     baseURL: 'https://api.groq.com/openai/v1',
     apiKeyEnvVar: 'GROQ_API_KEY',
     // Groq retiró llama-3.3-70b-versatile (404 model_not_found, dic-2026).
@@ -37,7 +37,7 @@ export const providerConfigs: OpenAICompatibleConfig[] = [
   },
   {
     id: 'gpt-oss-20b',
-    displayName: 'Groq · GPT-OSS 20B',
+    displayName: 'GPT-OSS 20B',
     baseURL: 'https://api.groq.com/openai/v1',
     apiKeyEnvVar: 'GROQ_API_KEY',
     model: 'openai/gpt-oss-20b',
@@ -46,7 +46,7 @@ export const providerConfigs: OpenAICompatibleConfig[] = [
   },
   {
     id: 'qwen',
-    displayName: 'Groq · Qwen 3.8 27B',
+    displayName: 'Qwen 3.8 27B',
     baseURL: 'https://api.groq.com/openai/v1',
     apiKeyEnvVar: 'GROQ_API_KEY',
     model: 'qwen/qwen3.8-27b',
@@ -55,7 +55,7 @@ export const providerConfigs: OpenAICompatibleConfig[] = [
   },
   {
     id: 'gemini-3.1',
-    displayName: 'Google Gemini 3.1 Flash Lite',
+    displayName: 'Gemini 3.1 Flash-Lite',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
     apiKeyEnvVar: 'GEMINI_API_KEY',
     model: 'gemini-3.1-flash-lite',

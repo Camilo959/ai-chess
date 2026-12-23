@@ -263,7 +263,8 @@ export function buildGameRoutes(
     app.get<{ Params: { id: string } }>('/games/:id', async (request, reply) => {
       const view = await getGameView(store, request.params.id)
       if (!view) return gameNotFound(reply, request.params.id)
-      return reply.send({ ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(request.params.id) })
+      const { id } = request.params
+      return reply.send({ ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(id), aiWait: orchestrator.waitOf(id) })
     })
 
     /** Historial paginado con filtros (Etapa 5). */

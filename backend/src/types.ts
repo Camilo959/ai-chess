@@ -56,6 +56,13 @@ export interface GamePause {
   retryAt?: string
 }
 
+/** Una IA no ha contestado aún porque su servicio pide esperar (cuota o caída). */
+export interface AIWait {
+  providerId: string
+  reason: 'QUOTA' | 'PROVIDER'
+  until: string
+}
+
 /**
  * Desenlace administrativo (no surge de la posición de ajedrez):
  * - FORFEIT: una IA agotó sus intentos de producir una jugada legal.
@@ -94,8 +101,11 @@ export interface GameState {
   aiMode?: AIMode
   /** Presente solo mientras la partida IA está en pausa. */
   pause?: GamePause
-  /** Lo añaden las rutas y el orquestador: el árbitro no lo conoce. */
+  /** Nota de la última jugada hecha por una IA. */
+  lastNote?: MoveReasoning
+  /** Los dos siguientes los añaden las rutas y el orquestador: el árbitro no los conoce. */
   aiLoopRunning?: boolean
+  aiWait?: AIWait
 }
 
 /**
