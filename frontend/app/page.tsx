@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createGame, getAIProviders, startAILoop, type AIProviderInfo } from "@/lib/api";
+import { createGame, getAIProviders, startAILoop, type AIMode, type AIProviderInfo } from "@/lib/api";
+import { MODE_LABEL } from "@/lib/labels";
 
 /**
  * Lanzador (Etapa 6): la home es la landing por ahora.
@@ -14,6 +15,7 @@ export default function HomePage() {
   const [providers, setProviders] = useState<AIProviderInfo[]>([]);
   const [white, setWhite] = useState("");
   const [black, setBlack] = useState("");
+  const [mode, setMode] = useState<AIMode>("guided");
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState<"ai" | "manual" | null>(null);
 
@@ -32,7 +34,7 @@ export default function HomePage() {
     setStarting("ai");
     try {
       const game = await createGame();
-      await startAILoop(game.id, white, black);
+      await startAILoop(game.id, white, black, mode);
       router.push(`/game/${game.id}/watch`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error inesperado");
@@ -87,6 +89,14 @@ export default function HomePage() {
             </select>
           </label>
         </div>
+        <label className="vs-side" style={{ marginBottom: 14 }}>
+          <span>Modo</span>
+          <select value={mode} onChange={(e) => setMode(e.target.value as AIMode)} disabled={starting !== null}>
+            {(Object.keys(MODE_LABEL) as AIMode[]).map((m) => (
+              <option key={m} value={m}>{MODE_LABEL[m]}</option>
+            ))}
+          </select>
+        </label>
         <button className="primary" onClick={startAIGame} disabled={starting !== null || providers.length === 0}>
           {starting === "ai" ? "Iniciando…" : "▶ Iniciar partida IA"}
         </button>

@@ -12,7 +12,7 @@ import {
 import { formatDate, resultLabel, STATUS_LABEL } from "@/lib/labels";
 
 const PAGE_SIZE = 20;
-const STATUS_OPTIONS: GameStatus[] = ["ACTIVE", "CHECK", "CHECKMATE", "STALEMATE", "DRAW", "FORFEIT", "ABORTED"];
+const STATUS_OPTIONS: GameStatus[] = ["ACTIVE", "CHECK", "CHECKMATE", "STALEMATE", "DRAW", "FORFEIT", "ABORTED", "PAUSED"];
 
 /** Historial de partidas con filtros y paginación (Etapa 5). */
 export default function GamesHistoryPage() {

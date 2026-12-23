@@ -13,7 +13,19 @@ export type GameStatus =
   | "STALEMATE"
   | "DRAW"
   | "FORFEIT"
-  | "ABORTED";
+  | "ABORTED"
+  | "PAUSED";
+
+/** guided: las IAs reciben la lista de jugadas legales. unguided: no. */
+export type AIMode = "guided" | "unguided";
+
+/** Partida IA en pausa (cuota, proveedor o reinicio del servidor): nadie pierde. */
+export interface GamePause {
+  reason: "QUOTA" | "PROVIDER" | "RESTART";
+  providerId?: string;
+  at: string;
+  retryAt?: string;
+}
 
 /** Desenlace administrativo fijado por el backend (loop IA). */
 export interface GameOutcome {
@@ -40,7 +52,9 @@ export interface GameState {
   /** Modelos de IA de cada bando (partidas IA-vs-IA). */
   whiteProviderId?: string;
   blackProviderId?: string;
-  /** Solo en GET /games/:id y en el primer mensaje del WebSocket. */
+  aiMode?: AIMode;
+  pause?: GamePause;
+  /** No viene en las respuestas a jugadas manuales. */
   aiLoopRunning?: boolean;
 }
 
@@ -60,6 +74,7 @@ export interface GameSummary {
   moveCount: number;
   whiteProviderId?: string;
   blackProviderId?: string;
+  aiMode?: AIMode;
   outcome?: GameOutcome;
 }
 
@@ -71,6 +86,10 @@ export interface ProviderStats {
   draws: number;
   forfeits: number;
   avgMoves: number;
+  aiMoves: number;
+  avgLatencyMs: number;
+  avgTokens: number;
+  illegalAttempts: number;
 }
 
 export interface HeadToHeadStats {
@@ -128,6 +147,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const FRIENDLY_ERRORS: Record<string, string> = {
   TOO_MANY_AI_LOOPS:
     "Ya hay demasiadas partidas IA en curso en el servidor. Espera a que termine alguna o mira una en vivo desde el historial.",
+  GAME_PAUSED: "La partida está en pausa. Reanúdala o detenla.",
+  GAME_NOT_PAUSED: "La partida ya no está en pausa.",
   RATE_LIMITED: "Has hecho demasiadas solicitudes seguidas. Espera un poco y vuelve a intentarlo.",
 };
 
@@ -159,8 +180,8 @@ export function listGames(
   return request<{ games: GameSummary[]; total: number }>(`/games${suffix}`);
 }
 
-export function getStats(): Promise<GameStats> {
-  return request<GameStats>("/stats");
+export function getStats(mode?: AIMode): Promise<GameStats> {
+  return request<GameStats>(mode ? `/stats?mode=${mode}` : "/stats");
 }
 
 export function getAIProviders(): Promise<{ providers: AIProviderInfo[] }> {
@@ -171,12 +192,17 @@ export function startAILoop(
   gameId: string,
   whiteProviderId: string,
   blackProviderId: string,
+  mode: AIMode,
 ): Promise<{ started: boolean }> {
   return request<{ started: boolean }>(`/games/${encodeURIComponent(gameId)}/start-ai-loop`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ whiteProviderId, blackProviderId }),
+    body: JSON.stringify({ whiteProviderId, blackProviderId, mode }),
   });
+}
+
+export function resumeAILoop(gameId: string): Promise<{ resumed: boolean }> {
+  return request<{ resumed: boolean }>(`/games/${encodeURIComponent(gameId)}/resume-ai-loop`, { method: "POST" });
 }
 
 export function stopAILoop(gameId: string): Promise<{ stopped: boolean }> {
