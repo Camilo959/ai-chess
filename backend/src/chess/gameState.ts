@@ -88,5 +88,6 @@ export function toState(record: GameRecord, game: Chess): GameState {
     blackProviderId: record.blackProviderId,
     aiMode: record.aiMode,
     pause: record.pause,
+    lastNote: record.moveReasonings?.at(-1),
   }
 }

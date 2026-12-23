@@ -1,11 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getStats, type AIMode, type GameStats } from "@/lib/api";
+import { getStats, type AIMode, type GameStats, type ProviderStats } from "@/lib/api";
 import { MODE_LABEL } from "@/lib/labels";
+import { useProviders } from "@/lib/useProviders";
 
-/** Estadísticas agregadas de los modelos (Etapa 5). */
+const MODES = Object.keys(MODE_LABEL) as AIMode[];
+const decimal = (n: number) => n.toLocaleString("es", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** Sobre partidas con resultado: las detenidas o en pausa no cuentan. */
+function winRate(p: ProviderStats): string {
+  const decided = p.wins + p.losses + p.draws;
+  return decided === 0 ? "—" : `${Math.round((p.wins / decided) * 100)} %`;
+}
+
+/** Resultados y telemetría por modelo, separables por modo de juego. */
 export default function StatsPage() {
+  const { nameOf } = useProviders();
   const [stats, setStats] = useState<GameStats | null>(null);
   const [mode, setMode] = useState<AIMode | "">("");
   const [error, setError] = useState<string | null>(null);
@@ -13,118 +24,107 @@ export default function StatsPage() {
   useEffect(() => {
     let stale = false; // al cambiar de modo, ignora la respuesta del anterior
     getStats(mode || undefined)
-      .then((s) => { if (!stale) setStats(s); })
-      .catch((err) => { if (!stale) setError(err instanceof Error ? err.message : "Error inesperado"); });
-    return () => { stale = true; };
+      .then((s) => {
+        if (stale) return;
+        setStats(s);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!stale) setError(err instanceof Error ? err.message : "Error inesperado");
+      });
+    return () => {
+      stale = true;
+    };
   }, [mode]);
 
-  if (error) {
-    return (
-      <main className="container wide">
-        <h1>Estadísticas</h1>
-        <p className="error" role="alert">{error}</p>
-      </main>
-    );
-  }
-
-  if (!stats) {
-    return (
-      <main className="container wide">
-        <h1>Estadísticas</h1>
-        <p className="loading">Cargando…</p>
-      </main>
-    );
-  }
-
-  // Sobre partidas con resultado: las detenidas o en pausa no cuentan.
-  const winRate = (p: GameStats["byProvider"][number]) => {
-    const decided = p.wins + p.losses + p.draws;
-    return decided === 0 ? "—" : `${Math.round((p.wins / decided) * 100)}%`;
-  };
-
   return (
-    <main className="container wide">
-      <h1>Estadísticas</h1>
+    <main className="page">
+      <h1>Modelos</h1>
+
       <div className="filters">
         <label>
-          Modo:{" "}
+          Partidas
           <select value={mode} onChange={(e) => setMode(e.target.value as AIMode | "")}>
-            <option value="">todas las partidas</option>
-            {(Object.keys(MODE_LABEL) as AIMode[]).map((m) => (
+            <option value="">Todas</option>
+            {MODES.map((m) => (
               <option key={m} value={m}>{MODE_LABEL[m]}</option>
             ))}
           </select>
         </label>
+        {stats && (
+          <span className="muted">
+            {stats.totals.finished} con resultado de {stats.totals.games}
+          </span>
+        )}
       </div>
-      <p className="loading">
-        {stats.totals.games} partidas · {stats.totals.finished} terminadas · {stats.totals.aborted} detenidas
-      </p>
 
-      <h2>Por modelo</h2>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Modelo</th>
-            <th>Partidas</th>
-            <th>Victorias</th>
-            <th>Derrotas</th>
-            <th>Tablas</th>
-            <th>Abandonos</th>
-            <th>Ilegales</th>
-            <th>Segundos por jugada</th>
-            <th>Tokens por jugada</th>
-            <th>Jugadas media</th>
-            <th>Win rate</th>
-          </tr>
-        </thead>
-        <tbody>
-          {stats.byProvider.map((p) => (
-            <tr key={p.providerId}>
-              <td>{p.providerId}</td>
-              <td>{p.games}</td>
-              <td>{p.wins}</td>
-              <td>{p.losses}</td>
-              <td>{p.draws}</td>
-              <td>{p.forfeits}</td>
-              <td>{p.illegalAttempts}</td>
-              <td>{p.aiMoves ? (p.avgLatencyMs / 1000).toFixed(1) : "—"}</td>
-              <td>{p.avgTokens || "—"}</td>
-              <td>{p.avgMoves}</td>
-              <td><strong>{winRate(p)}</strong></td>
-            </tr>
-          ))}
-          {stats.byProvider.length === 0 && (
-            <tr><td colSpan={11} className="loading">Aún no hay partidas de IA registradas.</td></tr>
-          )}
-        </tbody>
-      </table>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!stats && !error && <p className="muted">Cargando resultados…</p>}
+      {stats && stats.byProvider.length === 0 && <p className="muted">Aún no hay partidas entre IAs de este tipo.</p>}
 
-      {stats.headToHead.length > 0 && (
-        <>
-          <h2>Enfrentamientos directos</h2>
+      {stats && stats.byProvider.length > 0 && (
+        <div className="table-scroll">
           <table className="table">
             <thead>
               <tr>
-                <th>Blancas</th>
-                <th>Negras</th>
-                <th>Gana blancas</th>
-                <th>Gana negras</th>
-                <th>Tablas</th>
+                <th>Modelo</th>
+                <th className="num">Partidas</th>
+                <th className="num">Ganadas</th>
+                <th className="num">Tablas</th>
+                <th className="num">Perdidas</th>
+                <th className="num">Victorias</th>
+                <th className="num">Jugadas imposibles</th>
+                <th className="num">Segundos por jugada</th>
+                <th className="num">Tokens por jugada</th>
               </tr>
             </thead>
             <tbody>
-              {stats.headToHead.map((h) => (
-                <tr key={`${h.white}-vs-${h.black}`}>
-                  <td>{h.white}</td>
-                  <td>{h.black}</td>
-                  <td>{h.whiteWins}</td>
-                  <td>{h.blackWins}</td>
-                  <td>{h.draws}</td>
+              {stats.byProvider.map((p) => (
+                <tr key={p.providerId}>
+                  <td className="strong">{nameOf(p.providerId)}</td>
+                  <td className="num">{p.games}</td>
+                  <td className="num">{p.wins}</td>
+                  <td className="num">{p.draws}</td>
+                  <td className="num">{p.losses}</td>
+                  <td className="num strong">{winRate(p)}</td>
+                  <td className="num">{p.illegalAttempts}</td>
+                  <td className="num">{p.aiMoves ? decimal(p.avgLatencyMs / 1000) : "—"}</td>
+                  <td className="num">{p.avgTokens ? p.avgTokens.toLocaleString("es") : "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </>
+        </div>
+      )}
+
+      {stats && stats.headToHead.length > 0 && (
+        <section className="recent">
+          <h2>Enfrentamientos directos</h2>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Blancas</th>
+                  <th>Negras</th>
+                  <th className="num">Ganan blancas</th>
+                  <th className="num">Tablas</th>
+                  <th className="num">Ganan negras</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.headToHead.map((h) => (
+                  <tr key={`${h.white}-${h.black}`}>
+                    <td>{nameOf(h.white)}</td>
+                    <td>{nameOf(h.black)}</td>
+                    <td className="num">{h.whiteWins}</td>
+                    <td className="num">{h.draws}</td>
+                    <td className="num">{h.blackWins}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </main>
   );

@@ -10,8 +10,8 @@ cosa y hace otra.
 |---|---|---|
 | 1 a 7 | Árbitro, IAs, tiempo real, persistencia, límites | Hecha |
 | 8. Base | Pausa y reanudación, telemetría, dos modos, 5 modelos | Hecha |
-| 9. Interfaz y tablero 3D | Rediseño completo según [diseno.md](diseno.md) | Siguiente |
-| 10. Replay y PGN | Repasar la partida jugada a jugada con el razonamiento | Pendiente |
+| 9. Interfaz y tablero 3D | Rediseño completo según [diseno.md](diseno.md) | Hecha |
+| 10. Replay y PGN | Repasar la partida jugada a jugada con el razonamiento | Siguiente |
 | 11. Stockfish | Evaluación, errores y precisión, calculados en el backend y guardados | Pendiente |
 | 12. Humano vs IA | Elegir color y rival | Pendiente |
 | 13. Torneos y ELO | Cola que continúa sola cuando vuelve la cuota | Pendiente |
@@ -20,8 +20,6 @@ cosa y hace otra.
 
 ## Cosas que no se deben olvidar
 
-- **Etapa 9:** mostrar cuándo una IA espera cuota (hasta 90 s sin jugar parece un
-  fallo) y usar el nombre del modelo, no su id, en historial y estadísticas.
 - **Etapa 12:** `POST /ai-move` no guarda el razonamiento y devuelve el error del
   proveedor tal cual.
 - **Etapa 13:** el ELO será orientativo con pocas partidas; la web debe decirlo.

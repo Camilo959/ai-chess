@@ -142,6 +142,19 @@ describe('fallos del servicio: nadie pierde la partida', () => {
     })
   })
 
+  it('una espera larga se anuncia a los espectadores y se retira al seguir', async () => {
+    const { app, store, orchestrator, published } = setup([limited({ retryAfterMs: 60_000 })], [])
+    const { id } = await store.create()
+    await orchestrator.start(id, PAIR)
+    await expect.poll(() => published.at(-1)?.aiWait).toMatchObject({ providerId: 'w', reason: 'QUOTA' })
+    expect((await app.inject(`/games/${id}`)).json()).toMatchObject({ aiLoopRunning: true, aiWait: { providerId: 'w' } })
+
+    orchestrator.stop(id)
+    await expect.poll(() => orchestrator.isRunning(id)).toBe(false)
+    expect(published.at(-1)).toMatchObject({ status: 'ABORTED', aiLoopRunning: false })
+    expect(published.at(-1)?.aiWait).toBeUndefined()
+  })
+
   it('una caída del proveedor se reintenta y, si sigue, pausa sin perder', async () => {
     const down = new AIProviderError('REQUEST_FAILED', 'w', 'HTTP 503', { retriable: true })
     const { store, orchestrator, w } = setup([down, down, down, down], [])
@@ -189,6 +202,7 @@ describe('telemetría por jugada', () => {
     await orchestrator.start(id, PAIR)
     await expect.poll(() => orchestrator.isRunning(id)).toBe(false)
 
+    expect((await app.inject(`/games/${id}`)).json().lastNote).toMatchObject({ ply: 4, san: 'Nc6', reasoning: 'b 1' })
     const notes = (await store.get(id))!.moveReasonings!
     expect(notes.map((n) => [n.ply, n.san, n.by])).toEqual([
       [3, 'Nf3', 'white'],

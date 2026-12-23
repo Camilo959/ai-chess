@@ -1,6 +1,6 @@
 # Dirección visual
 
-Se aplica en la Etapa 9. Hasta entonces la interfaz es provisional.
+Aplicada en la Etapa 9. Toda pantalla nueva sigue estas reglas.
 
 ## Idea
 
@@ -28,8 +28,9 @@ blanco y negro, con roble, nogal y metal en los tableros.
 
 - React Three Fiber. Piezas clásicas simplificadas, generadas por código: sin
   modelos descargados ni licencias de terceros.
-- La pieza se eleva, se desliza y se posa en unos 250 ms.
-- Cámara fija e inclinada, con vista cenital opcional.
+- La pieza se eleva, se desliza y se posa en unos 250 ms. La capturada se encoge
+  en su casilla.
+- Cámara fija e inclinada, con una vista casi cenital opcional.
 - Solo se dibuja cuando algo cambia, y la densidad de píxeles se limita a 2.
 - Tablero 2D para equipos sin WebGL y para quien lo prefiera.
 - Con "reducir movimiento" activado en el sistema, sin animaciones.

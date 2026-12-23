@@ -47,13 +47,12 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
 
 ## Rutas
 
-- **`/`** — lanzador: elige un modelo por color e inicia una partida IA vs IA,
-  o crea una partida manual.
-- **`/game/[id]`** — vista de juego: drag&drop → jugada en UCI al árbitro.
-  Si es ilegal, la pieza vuelve a su casilla y se muestra el mensaje del
-  backend. Enlace para compartir la vista de espectador.
-- **`/game/[id]/watch`** — espectador: mismo tablero, sin drag&drop. Se puede
-  entrar a mitad de partida.
+- **`/`** — elige un modelo por color y el modo, e inicia una partida entre
+  IAs, o crea una partida manual.
+- **`/game/[id]`** — vista de juego: se mueve tocando la pieza y el destino,
+  arrastrando o escribiendo la jugada. El árbitro valida cada una.
+- **`/game/[id]/watch`** — espectador: el mismo tablero, sin mover piezas. Se
+  puede entrar a mitad de partida.
 - **`/games`** — historial con filtros por modelo y estado, y paginación.
 - **`/stats`** — resultados por modelo y enfrentamientos directos.
 
@@ -69,7 +68,22 @@ escucha. Las jugadas siempre entran por REST.
    (abandono o partida detenida). Los demás mensajes iguales o anteriores se
    ignoran; si hay un salto, se vuelve a pedir la partida con `GET /games/:id`.
 3. Si la conexión cae, reconecta con espera creciente (1 → 10 s). El indicador
-   muestra "conectando…", "en vivo", "reconectando…" o "sin tiempo real".
+   muestra "Conectando", "En directo", "Reconectando" o "Sin conexión en
+   directo".
+4. Si una IA tiene que esperar cuota, el backend envía `aiWait` y la partida
+   muestra hasta qué hora espera.
+
+## El tablero
+
+Tres vistas: 3D, 3D desde arriba y 2D. La elección se guarda en el navegador.
+
+- El 3D usa React Three Fiber. Las piezas se generan por código en
+  `components/board/pieces.ts`: no hay modelos que descargar.
+- Solo dibuja cuando algo cambia (`frameloop="demand"`); en reposo no gasta GPU.
+- Sin WebGL 2, o si el 3D falla, se usa el tablero 2D.
+- Con "reducir movimiento" activado en el sistema, las piezas no se animan.
+- `lib/position.ts` sigue la identidad de cada pieza entre posiciones; de ahí
+  sale qué pieza se desliza y cuál se captura.
 
 ## Estructura
 
@@ -78,15 +92,22 @@ frontend/
 ├── app/
 │   ├── layout.tsx              # html, metadata y navegación
 │   ├── page.tsx                # lanzador IA vs IA / partida manual
-│   ├── game/[id]/page.tsx      # jugar (drag&drop)
+│   ├── game/[id]/page.tsx      # jugar
 │   ├── game/[id]/watch/page.tsx# espectador (solo lectura)
 │   ├── games/page.tsx          # historial
 │   ├── stats/page.tsx          # estadísticas
 │   └── globals.css             # estilos
 ├── components/
-│   └── GameView.tsx            # motor compartido jugador/espectador
+│   ├── GameView.tsx            # partida: jugador y espectador
+│   ├── ScoreSheet.tsx          # planilla de jugadas
+│   ├── GamesTable.tsx          # tabla de partidas
+│   ├── Nav.tsx                 # navegación
+│   └── board/                  # tablero: selector de vista, 3D y 2D
 └── lib/
     ├── api.ts                  # cliente REST tipado
-    ├── labels.ts               # textos de estados
-    └── live.ts                 # useGameLive: WebSocket con reconexión
+    ├── labels.ts               # textos de estados y fechas
+    ├── live.ts                 # useGameLive: WebSocket con reconexión
+    ├── position.ts             # posición, destinos legales e identidad de piezas
+    ├── useGame.ts              # sincronización de una partida
+    └── useProviders.ts         # nombres de los modelos
 ```
