@@ -12,8 +12,8 @@ const host = process.env.HOST ?? '0.0.0.0'
 
 const app = buildApp({ logger: true, recoverOrphans: true })
 
-// Apagado ordenado (deploys, Ctrl+C): los loops IA vivos quedan ABORTED en BD
-// en vez de huérfanos. Un segundo aviso fuerza la salida.
+// Apagado ordenado (deploys, Ctrl+C): las partidas IA vivas quedan en pausa en
+// la BD, listas para reanudarse. Un segundo aviso fuerza la salida.
 let closing = false
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {

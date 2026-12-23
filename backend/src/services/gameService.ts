@@ -6,7 +6,7 @@ import {
   replayGame,
   toState,
 } from '../chess/gameState.js'
-import type { GameOutcome, GameRecord, GameState, GameStatus } from '../types.js'
+import type { AIMoveNote, GameOutcome, GamePause, GameRecord, GameState, GameStatus } from '../types.js'
 import type { GameStore } from './gameStore.js'
 
 /** La partida ya terminó; no se pueden aplicar más jugadas. */
@@ -46,9 +46,17 @@ function markTerminal(record: GameRecord, status: GameStatus, winner?: 'white' |
  * Servicio interno compartido por POST /move, POST /ai-move y el loop de la
  * Etapa 4 — nunca HTTP interno.
  *
+ * `note` (jugadas de IA) se guarda en la misma escritura que la jugada: el
+ * record de un store real es una copia, y lo que se añada fuera se pierde.
+ *
  * Lanza: GameOverError, IllegalMoveError. Devuelve undefined si el id no existe.
  */
-export async function applyMoveToGame(store: GameStore, id: string, move: string): Promise<GameState | undefined> {
+export async function applyMoveToGame(
+  store: GameStore,
+  id: string,
+  move: string,
+  note?: AIMoveNote,
+): Promise<GameState | undefined> {
   const view = await getGameView(store, id)
   if (!view) return undefined
 
@@ -60,8 +68,13 @@ export async function applyMoveToGame(store: GameStore, id: string, move: string
     throw new GameOverError(deriveStatus(view.game))
   }
 
+  const by = view.game.turn() === 'w' ? 'white' : 'black'
   const san = applyMove(view.game, move) // IllegalMoveError si no es legal
   view.record.moves.push(san)
+  if (note) {
+    const notes = (view.record.moveReasonings ??= [])
+    notes.push({ ...note, ply: view.record.moves.length, san, by, at: new Date().toISOString() })
+  }
 
   const state = toState(view.record, view.game)
   if (state.isCheckmate) {
@@ -86,6 +99,7 @@ export async function setGameOutcome(
   const record = await store.get(id)
   if (!record) return undefined
   record.outcome = outcome
+  record.pause = undefined
   record.lastStatus = outcome.kind
   if (outcome.kind === 'FORFEIT') {
     record.winner = outcome.loser === 'white' ? 'black' : 'white'
@@ -93,4 +107,24 @@ export async function setGameOutcome(
   record.finishedAt = outcome.at
   await store.save(record)
   return toState(record, replayGame(record.moves))
+}
+
+/** Pone la partida en pausa (sin desenlace: se puede reanudar). */
+export async function setGamePause(store: GameStore, id: string, pause: GamePause): Promise<GameState | undefined> {
+  const record = await store.get(id)
+  if (!record) return undefined
+  record.pause = pause
+  record.lastStatus = 'PAUSED'
+  await store.save(record)
+  return toState(record, replayGame(record.moves))
+}
+
+/** Quita la pausa y devuelve la partida a su estado sobre el tablero. */
+export async function clearGamePause(store: GameStore, id: string): Promise<GameState | undefined> {
+  const view = await getGameView(store, id)
+  if (!view) return undefined
+  view.record.pause = undefined
+  view.record.lastStatus = deriveStatus(view.game)
+  await store.save(view.record)
+  return toState(view.record, view.game)
 }

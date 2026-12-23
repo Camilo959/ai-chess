@@ -6,7 +6,9 @@ import type {
   GameStatus,
   GameSummary,
   ListGamesOptions,
+  ProviderStats,
   ListGamesResult,
+  StatsOptions,
 } from '../types.js'
 
 /**
@@ -16,7 +18,8 @@ import type {
  * - create(): registra y devuelve una partida nueva con id UUID v4.
  * - get(id): registro actual, o undefined si no existe.
  * - save(record): persiste un registro obtenido con create()/get() tras
- *   modificarlo (p. ej. al añadir una jugada a `moves`).
+ *   modificarlo (p. ej. al añadir una jugada a `moves`). Sin save(), los
+ *   cambios se pierden: create() y get() devuelven copias.
  * - list(options): historial paginado con filtros.
  * - stats(): agregados para la página de estadísticas.
  *
@@ -28,10 +31,13 @@ export interface GameStore {
   get(id: string): Promise<GameRecord | undefined>
   save(record: GameRecord): Promise<void>
   list(options?: ListGamesOptions): Promise<ListGamesResult>
-  stats(): Promise<GameStats>
+  stats(options?: StatsOptions): Promise<GameStats>
 }
 
-/** Implementación en memoria: las partidas se pierden al reiniciar el proceso. */
+/**
+ * Implementación en memoria: las partidas se pierden al reiniciar el proceso.
+ * Devuelve copias, como una BD, para que los tests detecten un save() olvidado.
+ */
 export class InMemoryGameStore implements GameStore {
   private readonly games = new Map<string, GameRecord>()
 
@@ -42,16 +48,16 @@ export class InMemoryGameStore implements GameStore {
       createdAt: new Date().toISOString(),
       moves: [],
     }
-    this.games.set(record.id, record)
+    this.games.set(record.id, structuredClone(record))
     return record
   }
 
   async get(id: string): Promise<GameRecord | undefined> {
-    return this.games.get(id)
+    return structuredClone(this.games.get(id))
   }
 
   async save(record: GameRecord): Promise<void> {
-    this.games.set(record.id, record)
+    this.games.set(record.id, structuredClone(record))
   }
 
   async list(options: ListGamesOptions = {}): Promise<ListGamesResult> {
@@ -69,8 +75,8 @@ export class InMemoryGameStore implements GameStore {
     }
   }
 
-  async stats(): Promise<GameStats> {
-    const all = [...this.games.values()]
+  async stats(options: StatsOptions = {}): Promise<GameStats> {
+    const all = [...this.games.values()].filter((g) => !options.mode || g.aiMode === options.mode)
     const finished = all.filter((g) => g.winner !== undefined)
 
     const providers = new Set<string>()
@@ -122,6 +128,8 @@ export function toSummary(g: GameRecord): GameSummary {
     moveCount: g.moves.length,
     whiteProviderId: g.whiteProviderId,
     blackProviderId: g.blackProviderId,
+    aiMode: g.aiMode,
+    pause: g.pause,
     outcome: g.outcome,
   }
 }
@@ -131,7 +139,7 @@ function recordStatus(g: GameRecord): GameStatus {
 }
 
 /** winner/losses/draws/forfeits/avgMoves de un provider sobre los records. */
-function providerAggregates(games: GameRecord[], providerId: string) {
+function providerAggregates(games: GameRecord[], providerId: string): ProviderStats {
   const mine = games.filter((g) => g.whiteProviderId === providerId || g.blackProviderId === providerId)
   const finished = mine.filter((g) => g.winner !== undefined)
 
@@ -149,7 +157,18 @@ function providerAggregates(games: GameRecord[], providerId: string) {
     }
   }
 
+  const notes = games.flatMap((g) => g.moveReasonings ?? []).filter((n) => n.providerId === providerId && n.latencyMs !== undefined)
+  const rejected = [
+    ...notes.flatMap((n) => n.rejected ?? []),
+    ...finished.filter((g) => g.outcome?.loser === side(g)).flatMap((g) => g.outcome?.rejected ?? []),
+  ]
+  const average = (values: number[]) => (values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : 0)
+
   return {
+    aiMoves: notes.length,
+    avgLatencyMs: average(notes.map((n) => n.latencyMs!)),
+    avgTokens: average(notes.filter((n) => n.usage).map((n) => n.usage!.promptTokens + n.usage!.completionTokens)),
+    illegalAttempts: rejected.filter((r) => r.code === 'ILLEGAL_MOVE').length,
     providerId,
     games: mine.length,
     wins,

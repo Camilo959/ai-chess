@@ -96,6 +96,9 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 404  | `UNKNOWN_AI_PROVIDER`| `providerId` no está declarado en la config       |
 | 409  | `AI_LOOP_IN_PROGRESS`| Hay un loop IA en curso: la partida la llevan las IAs |
 | 409  | `LOOP_ALREADY_RUNNING`| Ya hay un loop para esa partida                  |
+| 409  | `GAME_PAUSED`        | La partida IA está en pausa: hay que reanudarla o detenerla |
+| 409  | `GAME_NOT_PAUSED`    | Se intentó reanudar una partida que no está en pausa |
+| 429  | `AI_RATE_LIMITED`    | El proveedor de IA rechazó la petición por cuota  |
 | 502  | `AI_REQUEST_FAILED`  | Red/HTTP/ falta la API key del proveedor          |
 | 502  | `AI_EMPTY_RESPONSE` / `AI_MALFORMED_RESPONSE` | El modelo no respondió algo utilizable |
 | 502  | `AI_ILLEGAL_MOVE`    | La jugada del modelo no está en la lista de legales (tablero intacto) |
@@ -108,18 +111,27 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 # Arranca el loop asíncrono (202; el estado avanza por el WebSocket /games/:id/live)
 curl -X POST http://localhost:3000/games/<id>/start-ai-loop \
   -H "Content-Type: application/json" \
-  -d '{"whiteProviderId": "gemini", "blackProviderId": "groq"}'
+  -d '{"whiteProviderId": "gemini", "blackProviderId": "groq", "mode": "guided"}'
+
+# Reanuda una partida en pausa
+curl -X POST http://localhost:3000/games/<id>/resume-ai-loop
 
 # Corte manual de emergencia
 curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
 ```
 
-- `GET /games/:id` incluye `aiLoopRunning`.
+- `mode`: `guided` (por defecto) da a los modelos la lista de jugadas legales;
+  `unguided` solo la posición, y pueden equivocarse.
+- `GET /games/:id` incluye `aiLoopRunning` y, si procede, `pause`.
 - Mientras el loop corre, `POST /move` y `POST /ai-move` responden
   **409 `AI_LOOP_IN_PROGRESS`**.
 - **Reintentos**: hasta `AI_LOOP_MAX_ATTEMPTS` (3) por jugada; cada rechazo
   vuelve al modelo como `feedback` en el prompt. Agotados → **FORFEIT**
-  (derrota del bando correspondiente, estado terminal).
+  (derrota del bando correspondiente, estado terminal). Solo cuentan los fallos
+  del modelo.
+- **Pausas**: si falla el servicio (cuota, red, timeout) la partida espera y, si
+  no se recupera, queda `PAUSED` y se puede reanudar. Detalle en
+  [docs/cuotas.md](../docs/cuotas.md).
 - **Salvaguardas**: tope de jugadas (`AI_LOOP_MAX_MOVES`, 150 plies) y de
   tiempo (`AI_LOOP_MAX_DURATION_MS`, 30 min) → **ABORTED** con `reason`.
 - **Difusión best-effort**: cada jugada aplicada (IA o manual) se publica
@@ -127,7 +139,7 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
   partida continúa — el árbitro es la fuente de verdad, no el canal.
 - Variables del loop en `.env`: `AI_LOOP_DELAY_MS` (2500),
   `AI_LOOP_MAX_MOVES` (150), `AI_LOOP_MAX_DURATION_MS` (1800000),
-  `AI_LOOP_MAX_ATTEMPTS` (3).
+  `AI_LOOP_MAX_ATTEMPTS` (3), `AI_LOOP_MAX_WAIT_MS` (90000).
 
 ## Límites y robustez (Etapa 7)
 
@@ -144,10 +156,10 @@ de API de los modelos.
 
 - El cupo de loops se reserva antes de cualquier `await`: dos arranques
   simultáneos no pueden superarlo.
-- **Apagado ordenado** (SIGINT/SIGTERM): cada loop vivo queda `ABORTED`
-  ("server shutting down") antes de salir.
+- **Apagado ordenado** (SIGINT/SIGTERM): cada partida IA viva queda `PAUSED`
+  antes de salir.
 - **Huérfanas al arrancar**: las partidas IA que quedaron en curso por un
-  proceso anterior (caída, kill) se marcan `ABORTED` ("server restarted").
+  proceso anterior (caída, kill) pasan a `PAUSED`.
 - Detrás de un proxy, `TRUST_PROXY` con su IP o CIDR (varias, separadas por
   comas) para que el límite use la IP real (`X-Forwarded-For`). `true` confía
   en cualquiera: solo si no se puede llegar al backend sin pasar por el proxy.
@@ -189,7 +201,7 @@ futuro replay), providers por bando, estado final, winner y desenlaces.
 
 - `GET /games?limit=20&offset=0&providerId=gemini&status=CHECKMATE` →
   `{ games: GameSummary[], total }` paginado con filtros.
-- `GET /stats` → agregados por provider (victorias, derrotas, tablas,
+- `GET /stats?mode=guided` → (el modo es opcional) agregados por provider (victorias, derrotas, tablas,
   forfeits, jugadas medias), head-to-head y totales.
 - `GET /ai-providers` → providers configurados (para selectores de la UI).
 
@@ -233,7 +245,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 71 tests):
+Cobertura (Vitest, 94 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -255,6 +267,8 @@ Cobertura (Vitest, 71 tests):
   jugadas/tiempo, publish best-effort ante publisher caído, stop manual con
   provider colgado, 409s de los endpoints y `aiLoopRunning`.
 - `tests/live.test.ts` — hub y ruta WebSocket.
+- `tests/quota.test.ts` — límites de cuota, pausa y reanudación, telemetría y
+  modos con o sin lista de jugadas.
 - `tests/robustness.test.ts` — límites, apagado ordenado, partidas huérfanas y
   errores de cliente.
 
@@ -280,6 +294,7 @@ backend/
 │   │   ├── provider.ts        # ChessAIProvider + AIProviderError tipado
 │   │   ├── openaiCompatible.ts# adaptador único, parametrizado por config
 │   │   ├── providers.config.ts# declarar proveedores aquí (no código)
+│   │   ├── rateLimit.ts       # interpreta los 429 de cada proveedor
 │   │   ├── registry.ts        # registro id → provider desde la config
 │   │   └── orchestrator.ts    # loop IA-vs-IA: turnos, reintentos, salvaguardas
 │   ├── realtime/
@@ -311,4 +326,4 @@ backend/
 - **Todo pasa por chess.js**: la API nunca asume que una jugada es legal; el
   motor la valida y, si es ilegal, el estado no se modifica.
 - **Una sola instancia**: los loops IA y los espectadores viven en memoria; al
-  reiniciar, las partidas IA en curso se cierran como `ABORTED`.
+  reiniciar, las partidas IA en curso quedan en pausa.
