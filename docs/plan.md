@@ -15,7 +15,7 @@ cosa y hace otra.
 | 11. Stockfish | Evaluación, errores y precisión, calculados en el backend y guardados | Hecha |
 | 12. Humano vs IA | Elegir color y rival, rendirse, estadísticas aparte | Hecha |
 | 13. Torneos y ELO | Liga que continúa sola cuando vuelve la cuota | Hecha |
-| 14. Login y API keys propias | GitHub; límite diario; claves cifradas; cada partida es de quien la crea | Falta la prueba con GitHub real |
+| 14. Login y API keys propias | GitHub; límite diario; claves cifradas; cada partida es de quien la crea | Hecha |
 | 15. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Al final |
 
 ## Cosas que no se deben olvidar

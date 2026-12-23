@@ -31,6 +31,12 @@ su sección al completarse, con el commit de referencia.
   `daily_games`. RLS activado también en `games`, sin políticas: la API pública de
   Supabase no puede leer nada. Aplicar con `npx tsx scripts/migrate-db.ts`.
 
+### Verificación real
+
+- Entrada con una cuenta real de GitHub, partida corta contra Groq hasta rendirse,
+  permisos desde una ventana sin sesión y clave propia guardada y quitada. La
+  partida quedó a nombre de quien la creó y el servidor no registró errores.
+
 ## [Etapa 13] — 2026-12-23
 
 ### Añadido
