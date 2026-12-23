@@ -10,8 +10,8 @@ export default function Board2D({ fen, lastMove, check, targets, orientation = "
   const { selected, options, press } = useSelection(fen, targets, onMove);
 
   const styles: Record<string, CSSProperties> = {};
-  const mark = (square: string | undefined | null, background: string) => {
-    if (square) styles[square] = { background };
+  const mark = (square: string | undefined | null, backgroundColor: string) => {
+    if (square) styles[square] = { backgroundColor };
   };
   mark(lastMove?.from, "rgba(242, 193, 78, 0.35)");
   mark(lastMove?.to, "rgba(242, 193, 78, 0.55)");

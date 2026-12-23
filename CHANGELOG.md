@@ -15,6 +15,11 @@ su sección al completarse, con el commit de referencia.
   marca la casilla donde va a caer; si no puede ir ahí, vuelve a la suya. Sigue
   valiendo tocar la pieza y después el destino.
 
+### Corregido
+
+- Aviso de React en el tablero 2D al elegir una pieza: mezclaba `background` y
+  `backgroundImage`.
+
 ## [Etapa 14] — 2026-12-23
 
 ### Añadido

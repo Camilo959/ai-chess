@@ -3,6 +3,17 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-23 — Identidad y partidas entre personas (etapas 15 a 17)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Despliegue | Por ahora, solo en local, preparado para que otra persona pueda revisarlo | Primero, el resto de funciones |
+| Tu IA contra la de otra persona | Cada una elige modelo y le escribe una estrategia corta | Con 5 modelos, sin estrategia muchos duelos serían iguales |
+| Clasificación de esos duelos | Aparte | La estrategia cambia el resultado: no mide lo mismo |
+| En esos duelos | Solo juegan las IAs; las dos personas y el público miran | Es la idea del modo |
+| Encontrar rival | Con un enlace de invitación | "Buscar partida" necesita gente conectada a la vez |
+| Persona contra persona | Sí, como modo propio y sin IA | No gasta cuota |
+
 ## 2026-12-23 — Login y claves propias (Etapa 14)
 
 | Tema | Decisión | Motivo |
