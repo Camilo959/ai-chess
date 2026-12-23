@@ -3,6 +3,15 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-22 — Stockfish (Etapa 11)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Partida resuelta | 10 peones o más de ventaja durante 6 jugadas seguidas (3 de cada IA) | Ahorra cuota con muy poco riesgo de equivocarse |
+| Tope de 150 jugadas | Gana quien lleve 3 peones o más; si no, tablas | Toda partida que consume cuota acaba contando |
+| Licencia | Dependencia de npm en un proceso aparte; el repo sigue sin licencia | Es la forma habitual de usar un programa GPL sin mezclar su código |
+| Versión del motor | "Lite", 250.000 nodos por jugada | Cerca de 1 s por jugada; con menos, o borrando su memoria entre jugadas, tomaba sacrificios ganadores por errores |
+
 ## 2026-12-22 — Cierre de la Etapa 8
 
 | Tema | Decisión | Motivo |
