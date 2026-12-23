@@ -7,8 +7,9 @@ import Board from "./board/Board";
 import PgnLinks from "./PgnLinks";
 import ReplayControls from "./ReplayControls";
 import ScoreSheet from "./ScoreSheet";
+import { useAccount } from "@/lib/account";
 import type { GamePause, GameSnapshot } from "@/lib/api";
-import { formatDate, formatTime, illegalMoves, MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
+import { formatDate, formatTime, formatWhen, illegalMoves, MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
 import { useGameLive, type LiveStatus } from "@/lib/live";
 import { describePosition } from "@/lib/position";
 import { isOver, useGame } from "@/lib/useGame";
@@ -31,16 +32,22 @@ const PROMOTIONS = [
   ["n", "Caballo"],
 ] as const;
 
-function pauseText(pause: GamePause, model: string, inTournament: boolean): string {
+/** `mine`: quien mira puede reanudarla. */
+function pauseText(pause: GamePause, model: string, inTournament: boolean, mine: boolean): string {
   const causes = {
     QUOTA: `${model} se quedó sin cuota.`,
     PROVIDER: `El servicio de ${model} no responde.`,
     RESTART: "El servidor se reinició.",
     TIME: "Llegó al tiempo máximo de una sesión.",
     MANUAL: "El torneo está en pausa.",
+    LIMIT: mine ? "Ya jugaste tus partidas de hoy." : "Quien la juega llegó a sus partidas de hoy.",
   };
   const why = causes[pause.reason];
   if (inTournament) return `${why} La partida está guardada y el torneo la reanudará.`;
+  if (!mine) return `${why} La partida está guardada.`;
+  if (pause.reason === "LIMIT") {
+    return `${why} La partida está guardada: reanúdala ${pause.retryAt ? formatWhen(pause.retryAt) : "mañana"}, o ya si guardas tus claves en Cuenta.`;
+  }
   if (!pause.providerId) return `${why} La partida está guardada y puedes reanudarla ya.`;
   const when = pause.retryAt
     ? `Podrás reanudarla a partir del ${formatDate(pause.retryAt)}.`
@@ -102,6 +109,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const { game, moves, sending, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resign, resume, analyse } = useGame(gameId);
   const liveStatus = useGameLive(gameId, onLiveMessage);
   const { nameOf } = useProviders();
+  const { userId, profile } = useAccount();
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
   const [resigning, setResigning] = useState(false);
   const total = moves?.length ?? 0;
@@ -119,7 +127,8 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
     );
   }
 
-  if (!game || !moves || !position) {
+  // Hasta saber de quién es la sesión no se sabe si la partida es suya ni cómo girar el tablero.
+  if (!game || !moves || !position || userId === undefined) {
     return (
       <main className="page">
         <p className="muted">Cargando partida…</p>
@@ -130,15 +139,17 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const over = isOver(game);
   const isAIGame = Boolean(game.whiteProviderId && game.blackProviderId);
   const versusAI = !isAIGame && Boolean(game.whiteProviderId || game.blackProviderId);
-  const you: Side | undefined = readOnly || !versusAI ? undefined : game.whiteProviderId ? "black" : "white";
+  // Las partidas con IA son de quien las creó; las que no tienen dueño, del administrador.
+  const mine = game.ownerId ? game.ownerId === userId : Boolean(profile?.admin);
+  const inCharge = mine && !game.tournamentId && (isAIGame || versusAI);
+  const watching = readOnly || (versusAI && !mine);
+  const you: Side | undefined = watching || !versusAI ? undefined : game.whiteProviderId ? "black" : "white";
   const human = (side: Side) => (side === you ? "Tú" : versusAI ? "Jugador" : side === "white" ? "Blancas" : "Negras");
   const names = { white: nameOf(game.whiteProviderId, human("white")), black: nameOf(game.blackProviderId, human("black")) };
   const reviewing = ply < total;
   const turn = total % 2 ? "b" : "w";
-  const participating = !readOnly && !isAIGame && !over && !game.pause;
+  const participating = !watching && !isAIGame && !over && !game.pause;
   const canMove = participating && !busy && !loopRunning && !reviewing && (!you || you[0] === turn);
-  // Ni la partida de otra persona ni la de un torneo se paran desde aquí.
-  const inCharge = !game.tournamentId && (isAIGame || !readOnly);
   const last = moves[ply - 1];
   const toMove = ply % 2 ? "negras" : "blancas";
 
@@ -231,7 +242,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
         <div aria-live="polite">
           {over && <p className="notice">{resultText(game, names, you)}</p>}
           {!over && !sending && game.status === "CHECK" && <p className="notice notice-check">Jaque</p>}
-          {game.pause && !over && <p className="notice">{pauseText(game.pause, nameOf(game.pause.providerId), Boolean(game.tournamentId))}</p>}
+          {game.pause && !over && <p className="notice">{pauseText(game.pause, nameOf(game.pause.providerId), Boolean(game.tournamentId), inCharge)}</p>}
           {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
 
@@ -271,8 +282,8 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
               {analyzing ? `Analizando ${Math.max(0, analyzed - 1)} de ${total}` : "Analizar con Stockfish"}
             </button>
           )}
-          {!readOnly && !resigning && <Link href={`/game/${gameId}/watch`}>Vista de espectador</Link>}
-          {readOnly && !isAIGame && !over && <Link href={`/game/${gameId}`}>Jugar esta partida</Link>}
+          {!watching && !resigning && <Link href={`/game/${gameId}/watch`}>Vista de espectador</Link>}
+          {readOnly && !isAIGame && (mine || !versusAI) && !over && <Link href={`/game/${gameId}`}>Jugar esta partida</Link>}
         </div>
         {total > 0 && <PgnLinks gameId={gameId} />}
       </aside>

@@ -143,6 +143,15 @@ describe('OpenAICompatibleProvider — function calling', () => {
     })
   })
 
+  it('la clave de quien juega manda sobre la del servidor', async () => {
+    const fetchImpl = vi.fn(async (_url: unknown, _init?: RequestInit) => toolCallResponse('Nf3'))
+    const provider = new OpenAICompatibleProvider(TEST_CFG, { fetchImpl })
+    await provider.getMove({ ...INPUT, apiKey: 'propia' })
+    await provider.getMove(INPUT)
+    const sent = fetchImpl.mock.calls.map(([, init]) => new Headers(init?.headers).get('authorization'))
+    expect(sent).toEqual(['Bearer propia', 'Bearer test-key-123'])
+  })
+
   it('REQUEST_FAILED claro cuando falta la API key en el entorno', async () => {
     delete process.env.AI_TEST_MISSING_KEY
     const provider = new OpenAICompatibleProvider(

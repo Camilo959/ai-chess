@@ -3,6 +3,18 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-23 — Login y claves propias (Etapa 14)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Qué exige sesión | Todo lo que gasta cuota; ver y mover los dos colores a mano es libre | Se puede curiosear sin cuenta |
+| Dueño de la partida | Solo quien la empieza puede jugarla, reanudarla o detenerla | Antes bastaba con tener el enlace |
+| Quien no tiene claves | Usa las del servidor, 2 partidas al día | Se puede probar sin agotar la cuota de todos |
+| Torneos | Solo el administrador, con las claves del servidor | Gastan la cuota de varios días |
+| Partidas anteriores | Sin dueño; las maneja el administrador | Nadie más puede demostrar que son suyas |
+| Quién es administrador | Usuario de GitHub en la configuración, leído de `auth.identities` | Ese dato no lo puede cambiar el usuario |
+| Sin login configurado | El backend se cierra | Un despliegue mal configurado no debe regalar la cuota |
+
 ## 2026-12-23 — Torneos y ELO (Etapa 13)
 
 | Tema | Decisión | Motivo |

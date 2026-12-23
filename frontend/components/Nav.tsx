@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAccount } from "@/lib/account";
+import { loginAvailable } from "@/lib/auth";
 
 const LINKS = [
   ["/games", "Historial"],
@@ -11,14 +13,21 @@ const LINKS = [
 
 export default function Nav() {
   const path = usePathname();
+  const { userId, error, signIn } = useAccount();
+  const link = (href: string, label: string) => (
+    <Link key={href} href={href} aria-current={path === href ? "page" : path.startsWith(`${href}/`) || undefined}>{label}</Link>
+  );
   return (
-    <header className="nav">
-      <Link className="wordmark" href="/">AI Chess</Link>
-      <nav aria-label="Principal">
-        {LINKS.map(([href, label]) => (
-          <Link key={href} href={href} aria-current={path === href ? "page" : path.startsWith(`${href}/`) || undefined}>{label}</Link>
-        ))}
-      </nav>
-    </header>
+    <>
+      <header className="nav">
+        <Link className="wordmark" href="/">AI Chess</Link>
+        <nav aria-label="Principal">
+          {LINKS.map(([href, label]) => link(href, label))}
+          {userId && link("/account", "Cuenta")}
+          {userId === null && loginAvailable && <button type="button" className="plain" onClick={signIn}>Entrar</button>}
+        </nav>
+      </header>
+      {error && <p className="error nav-error" role="alert">{error}</p>}
+    </>
   );
 }

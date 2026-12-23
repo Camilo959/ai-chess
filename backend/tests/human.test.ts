@@ -7,6 +7,7 @@ import type { Engine } from '../src/engine/stockfish.js'
 import { GameHub } from '../src/realtime/gameHub.js'
 import { InMemoryGameStore } from '../src/services/gameStore.js'
 import type { GameState } from '../src/types.js'
+import { ADMIN, people } from './people.js'
 
 const quiet = { info: () => {}, warn: () => {}, error: () => {} }
 
@@ -52,8 +53,8 @@ function setup(bot: ChessAIProvider, extra: { store?: InMemoryGameStore; maxConc
     log: quiet,
     options: { delayMs: 0, maxConcurrent: extra.maxConcurrent ?? 3, maxMoves: 4 },
   })
-  const app = buildApp({ store, aiRegistry: registry, orchestrator, hub, engine })
-  const post = (url: string, payload?: object) => app.inject({ method: 'POST', url, payload })
+  const app = buildApp({ store, aiRegistry: registry, orchestrator, hub, engine, accounts: people() })
+  const post = (url: string, payload?: object) => app.inject({ method: 'POST', url, payload, headers: ADMIN })
   return {
     app,
     store,

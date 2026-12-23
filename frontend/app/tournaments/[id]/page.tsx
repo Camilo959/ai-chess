@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import CrossTable from "@/components/CrossTable";
+import { useAccount } from "@/lib/account";
 import type { Tournament, TournamentPairing } from "@/lib/api";
 import { formatDate, formatWhen, leaders, MODE_LABEL, ROUNDS_LABEL, STATUS_LABEL, TOURNAMENT_LABEL, WINNER_LABEL } from "@/lib/labels";
 import { useProviders } from "@/lib/useProviders";
@@ -42,6 +43,7 @@ export default function TournamentPage() {
   const { id } = useParams<{ id: string }>();
   const { nameOf } = useProviders();
   const { tournament, error, busy, act } = useTournament(id);
+  const { profile } = useAccount();
   const [cancelling, setCancelling] = useState(false);
 
   if (!tournament) {
@@ -55,7 +57,7 @@ export default function TournamentPage() {
 
   const { status, pairings } = tournament;
   const played = pairings.filter((p) => p.winner).length;
-  const open = status === "RUNNING" || status === "PAUSED";
+  const inCharge = profile?.admin && (status === "RUNNING" || status === "PAUSED");
 
   return (
     <main className="page">
@@ -70,7 +72,7 @@ export default function TournamentPage() {
         </p>
         <div aria-live="polite"><Now tournament={tournament} nameOf={nameOf} /></div>
         {error && <p className="error" role="alert">{error}</p>}
-        {open && (
+        {inCharge && (
           <div className="actions">
             {cancelling ? (
               <>

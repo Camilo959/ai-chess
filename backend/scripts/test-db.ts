@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { Chess } from 'chess.js'
+import { PostgresAccountStore } from '../src/accounts/accountStore.js'
 import { analyse } from '../src/engine/analysis.js'
 import { applyMoveToGame, clearGamePause, setGamePause } from '../src/services/gameService.js'
 import { PostgresGameStore } from '../src/services/postgresGameStore.js'
@@ -27,6 +28,8 @@ if (!url) {
 const store = new PostgresGameStore(url)
 const created: string[] = []
 const tournaments: string[] = []
+const accounts = new PostgresAccountStore(store.sql)
+const user = randomUUID()
 
 try {
   // 1) create + jugadas
@@ -40,6 +43,8 @@ try {
   g1.blackProviderId = 'groq'
   g1.lastStatus = 'ACTIVE'
   g1.aiMode = 'unguided'
+  g1.ownerId = user
+  g1.serverQuota = true
   await store.save(g1)
   // La nota de la IA viaja en la misma escritura que la jugada.
   await applyMoveToGame(store, g1.id, 'Bb5', {
@@ -101,7 +106,7 @@ try {
   const analyzed = await store.get(g1.id)
   ok(analyzed?.analysis?.evals.length === 2 && analyzed.moves.length === 5, `análisis persistido: ${JSON.stringify(analyzed?.analysis?.white)}`)
 
-  await clearGamePause(store, g1.id)
+  await clearGamePause(store, analyzed!)
   const resumed = await store.get(g1.id)
   ok(resumed?.pause === undefined && resumed?.lastStatus === 'ACTIVE', `pausa retirada: ${resumed?.lastStatus}`)
 
@@ -124,12 +129,40 @@ try {
   ok(free !== undefined && free.analyzedMoves >= 1 && free.accuracy > 0 && free.blunders >= 1, `precisión por modelo: ${free?.accuracy}`)
   ok(list.games.find((s) => s.id === g1.id)?.moveCount === 5, 'list cuenta las jugadas')
   ok(free !== undefined && free.aiMoves >= 1 && free.avgTokens > 0 && free.illegalAttempts >= 1, `telemetría por modo: ${JSON.stringify(free)}`)
+
+  // 5) dueño, claves y límite diario
+  ok(got?.ownerId === user && got.serverQuota === true, 'dueño y cuota persistidos')
+  await accounts.saveKey(user, 'groq', 'cifrada-1')
+  await accounts.saveKey(user, 'groq', 'cifrada-2')
+  const keys = await accounts.keys(user)
+  ok(keys.length === 1 && keys[0].secret === 'cifrada-2' && !Number.isNaN(Date.parse(keys[0].savedAt)), 'clave propia guardada y reemplazada')
+  await accounts.deleteKey(user, 'groq')
+  ok((await accounts.keys(user)).length === 0, 'clave propia borrada')
+  const day = '2026-01-01'
+  const claims = await Promise.all([1, 2, 3, 4].map(() => accounts.claimGame(user, day, 2)))
+  ok(claims.filter(Boolean).length === 2 && (await accounts.gamesOn(user, day)) === 2, `límite diario con lanzamientos simultáneos: ${claims}`)
+  await accounts.returnGame(user, day)
+  ok((await accounts.gamesOn(user, day)) === 1 && (await accounts.gamesOn(user, '2026-01-02')) === 0, 'la partida devuelta no cuenta')
+  ok((await accounts.githubLogin(user)) === undefined, 'quien no entró con GitHub no tiene usuario')
+
+  // 6) la API pública de Supabase (roles anon y authenticated) no ve ninguna tabla
+  for (const role of ['anon', 'authenticated']) {
+    for (const table of ['games', 'tournaments', 'user_keys', 'daily_games']) {
+      const rows = await store.sql.begin(async (tx) => {
+        await tx.unsafe(`set local role ${role}`)
+        return tx.unsafe(`select 1 from ${table} limit 1`)
+      }).catch((err: { code?: string }) => (err.code === '42501' ? [] : Promise.reject(err))) // sin permiso: también vale
+      ok(rows.length === 0, `${role} no puede leer ${table}`)
+    }
+  }
 } finally {
   // limpieza SIEMPRE, también si una verificación lanzó (deja la BD como estaba)
   for (const id of created) {
     await store.sql`delete from games where id = ${id}`
   }
   for (const id of tournaments) await store.sql`delete from tournaments where id = ${id}`
+  await store.sql`delete from user_keys where user_id = ${user}`
+  await store.sql`delete from daily_games where user_id = ${user}`
   console.log('🧹 Partidas de prueba eliminadas.')
   await store.close()
 }

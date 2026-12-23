@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Board from "@/components/board/Board";
 import GamesTable from "@/components/GamesTable";
+import { useAccount } from "@/lib/account";
+import { loginAvailable } from "@/lib/auth";
 import { createGame, listGames, startAILoop, startVersusAI, type AIMode, type GameSummary } from "@/lib/api";
-import { MODE_HELP, MODE_LABEL } from "@/lib/labels";
+import { formatWhen, MODE_HELP, MODE_LABEL } from "@/lib/labels";
 import { useProviders } from "@/lib/useProviders";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -18,6 +20,7 @@ const YOU = "you";
 export default function HomePage() {
   const router = useRouter();
   const { providers, error: providersError, nameOf } = useProviders();
+  const { userId, profile, signIn } = useAccount();
   const [picked, setPicked] = useState<{ white?: string; black?: string }>({});
   const [mode, setMode] = useState<AIMode>("guided");
   const [recent, setRecent] = useState<GameSummary[]>([]);
@@ -35,6 +38,13 @@ export default function HomePage() {
 
   const youPlay = white === YOU || black === YOU;
   const noAI = white === YOU && black === YOU;
+  const needsLogin = !noAI && userId === null;
+
+  // Con clave propia para todos sus modelos, la partida no cuenta en el límite diario.
+  const services = providers.filter((p) => p.id === white || p.id === black).map((p) => p.service);
+  const ownKeys = services.every((id) => profile?.services.some((s) => s.id === id && s.savedAt));
+  const daily = noAI || ownKeys ? undefined : profile?.daily;
+  const left = daily && Math.max(0, daily.limit - daily.used);
 
   async function start() {
     setError(null);
@@ -98,11 +108,30 @@ export default function HomePage() {
           {(error ?? providersError) && <p className="error" role="alert">{error ?? providersError}</p>}
 
           <div className="actions">
-            <button type="button" className="primary" onClick={start} disabled={starting || !providers.length}>
-              {starting ? "Empezando…" : "Empezar partida"}
-            </button>
+            {needsLogin && loginAvailable ? (
+              <button type="button" className="primary" onClick={signIn}>Entrar con GitHub</button>
+            ) : (
+              <button type="button" className="primary" onClick={start} disabled={starting || !providers.length || left === 0 || needsLogin}>
+                {starting ? "Empezando…" : "Empezar partida"}
+              </button>
+            )}
             {noAI && <span className="muted">Moverás las piezas de los dos colores.</span>}
           </div>
+          {needsLogin && (
+            <p className="muted">
+              {loginAvailable
+                ? "Hace falta una cuenta para usar las IAs. Ver partidas o mover los dos colores es libre."
+                : "Este servidor no tiene configurado el inicio de sesión. Solo puedes elegir «Tú» en los dos colores."}
+            </p>
+          )}
+          {daily && left !== undefined && (
+            <p className="muted">
+              {left === 0
+                ? `Ya jugaste tus partidas de hoy. Tendrás más ${formatWhen(daily.resetsAt)}, o sigue sin límite `
+                : `${left === 1 ? "Te queda 1 partida" : `Te quedan ${left} partidas`} hoy. Sin límite `}
+              <Link href="/account">con tus claves</Link>.
+            </p>
+          )}
         </section>
       </div>
 

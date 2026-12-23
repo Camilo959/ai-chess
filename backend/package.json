@@ -21,6 +21,7 @@
     "@fastify/websocket": "^11.3.8",
     "chess.js": "^1.0.0",
     "fastify": "^5.0.0",
+    "jose": "^6.3.1",
     "postgres": "^3.4.9",
     "stockfish": "^19.0.2"
   },

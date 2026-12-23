@@ -2,6 +2,11 @@ import cors from '@fastify/cors'
 import rateLimit from '@fastify/rate-limit'
 import websocket from '@fastify/websocket'
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify'
+import { createAccounts, type Accounts } from './accounts/accounts.js'
+import { PostgresAccountStore } from './accounts/accountStore.js'
+import { createSecretBox } from './accounts/secrets.js'
+import { supabaseSessions } from './accounts/session.js'
+import { ApiFailure } from './failure.js'
 import { buildAIRegistry } from './ai/registry.js'
 import type { ChessAIProvider } from './ai/provider.js'
 import { createOrchestrator, type Orchestrator } from './ai/orchestrator.js'
@@ -11,7 +16,9 @@ import { buildGameRoutes } from './routes/games.routes.js'
 import { InMemoryGameStore, type GameStore } from './services/gameStore.js'
 import { PostgresGameStore } from './services/postgresGameStore.js'
 import { GameHub } from './realtime/gameHub.js'
+import { buildAccountRoutes } from './routes/account.routes.js'
 import { buildLiveRoutes } from './routes/live.routes.js'
+import { buildSession } from './routes/session.js'
 import { buildTournamentRoutes } from './routes/tournaments.routes.js'
 import { createTournamentManager, type TournamentManager } from './tournaments/manager.js'
 import { routeLimits, type RouteLimits } from './rateLimits.js'
@@ -22,11 +29,28 @@ function createStore(): GameStore {
   return url ? new PostgresGameStore(url) : new InMemoryGameStore()
 }
 
+/** Login con Supabase, si está configurado. Las cuentas viven en la misma base de datos. */
+function createAccountsFromEnv(store: GameStore): Accounts | undefined {
+  const { SUPABASE_URL, ADMIN_GITHUB_LOGIN, USER_KEYS_SECRET, DAILY_GAMES_PER_USER } = process.env
+  if (!SUPABASE_URL?.trim() || !(store instanceof PostgresGameStore)) return undefined
+  const daily = Number(DAILY_GAMES_PER_USER || 2)
+  if (!Number.isInteger(daily) || daily < 0) throw new Error(`DAILY_GAMES_PER_USER="${DAILY_GAMES_PER_USER}" is not a whole number.`)
+  return createAccounts({
+    store: new PostgresAccountStore(store.sql),
+    verify: supabaseSessions(SUPABASE_URL.trim()),
+    secrets: USER_KEYS_SECRET?.trim() ? createSecretBox(USER_KEYS_SECRET.trim()) : undefined,
+    adminLogin: ADMIN_GITHUB_LOGIN,
+    dailyGames: daily,
+  })
+}
+
 export interface BuildAppOptions {
   /** Almacén de partidas. Por defecto, en memoria. */
   store?: GameStore
   /** Registro de proveedores de IA. Por defecto, construido desde providers.config.ts. */
   aiRegistry?: Map<string, ChessAIProvider>
+  /** Personas con sesión. Por defecto, desde el entorno; sin ellas nadie puede usar las IAs. */
+  accounts?: Accounts
   /** Hub WebSocket de espectadores. Por defecto, uno nuevo con heartbeat. */
   hub?: GameHub
   /** Orquestador del loop IA-vs-IA. Por defecto, publica en el hub. */
@@ -69,11 +93,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const limits = options.rateLimits === undefined ? routeLimits() : options.rateLimits
   const store = options.store ?? createStore()
   const aiRegistry = options.aiRegistry ?? buildAIRegistry()
+  const accounts = options.accounts ?? createAccountsFromEnv(store)
+  const session = buildSession(accounts)
   const hub = options.hub ?? new GameHub()
   const analyst = options.engine && createAnalyst({ store, engine: options.engine, log: app.log })
   const orchestrator =
     options.orchestrator ??
-    createOrchestrator({ store, registry: aiRegistry, publisher: hub, analyst, log: app.log })
+    createOrchestrator({ store, registry: aiRegistry, publisher: hub, analyst, accounts, log: app.log })
 
   const tournaments = options.tournaments ?? createTournamentManager({ store, registry: aiRegistry, orchestrator, log: app.log })
 
@@ -95,6 +121,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // Sin await: inject()/listen() esperan la cola de plugins internamente.
   app.register(cors, {
     origin: options.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:3001',
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
   })
 
   app.get('/health', async () => ({ status: 'ok' }))
@@ -109,11 +136,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }),
   })
   app.register(websocket)
-  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, limits, analyst))
-  app.register(buildTournamentRoutes(tournaments, limits))
+  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, session, limits, analyst))
+  app.register(buildTournamentRoutes(tournaments, session, limits))
+  if (accounts) app.register(buildAccountRoutes(accounts, session, limits))
   app.register(buildLiveRoutes(store, hub, orchestrator))
 
-  app.setErrorHandler((error: FastifyError, _request, reply) => {
+  app.setErrorHandler((error: FastifyError | ApiFailure, _request, reply) => {
+    if (error instanceof ApiFailure) return reply.code(error.status).send({ error: error.code, message: error.message })
+
     // Errores de validación de schema → 400 con el formato de error de la API.
     if (error.validation) {
       return reply.code(400).send({

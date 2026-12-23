@@ -16,6 +16,7 @@ import type { GameStore } from '../services/gameStore.js'
 import type { AIMode, GameState, GameStatus } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 import type { RouteLimit, RouteLimits } from '../rateLimits.js'
+import { assertOwner, type Session } from './session.js'
 
 const moveBodySchema = {
   type: 'object',
@@ -95,6 +96,7 @@ export function buildGameRoutes(
   aiRegistry: Map<string, ChessAIProvider>,
   orchestrator: Orchestrator,
   publisher: GamePublisher,
+  session: Session,
   limits: RouteLimits | false = false,
   analyst?: Analyst,
 ): FastifyPluginAsync {
@@ -120,6 +122,8 @@ export function buildGameRoutes(
         const { id } = request.params
         const record = await store.get(id)
         if (!record) return gameNotFound(reply, id)
+        // Sin IA mueve cualquiera; con ella, solo quien creó la partida.
+        if (record.whiteProviderId || record.blackProviderId) assertOwner(record, await session(request))
         if (record.pause) return gamePaused(reply, id)
 
         // Con un loop IA en curso, la partida la llevan las IAs.
@@ -139,9 +143,10 @@ export function buildGameRoutes(
         try {
           const state = await applyMoveToGame(store, id, request.body.move)
           if (!state) return gameNotFound(reply, id)
+          let paused: GameState | undefined
           if (state.isCheckmate || state.isStalemate || state.isDraw) orchestrator.analyseInBackground(id)
-          else await orchestrator.reply(id)
-          const live = { ...state, aiLoopRunning: orchestrator.isRunning(id) }
+          else paused = await orchestrator.reply(id)
+          const live = { ...(paused ?? state), aiLoopRunning: orchestrator.isRunning(id) }
           broadcast(id, live)
           return reply.send(live)
         } catch (error) {
@@ -161,7 +166,8 @@ export function buildGameRoutes(
       '/games/:id/start-ai-loop',
       { schema: { body: startLoopBodySchema }, config: limited((l) => l.startAILoop) },
       async (request, reply) => {
-        const result = await orchestrator.start(request.params.id, request.body)
+        const { id: ownerId } = await session(request)
+        const result = await orchestrator.start(request.params.id, { ...request.body, ownerId })
         if (!result.ok) {
           return reply.code(result.status).send({ error: result.code, message: result.message })
         }
@@ -180,9 +186,10 @@ export function buildGameRoutes(
       '/games/:id/start-vs-ai',
       { schema: { body: startVersusBodySchema }, config: limited((l) => l.startAILoop) },
       async (request, reply) => {
+        const { id: ownerId } = await session(request)
         const { providerId, humanColor, mode } = request.body
         const side = humanColor === 'white' ? { blackProviderId: providerId } : { whiteProviderId: providerId }
-        const result = await orchestrator.start(request.params.id, { ...side, mode })
+        const result = await orchestrator.start(request.params.id, { ...side, mode, ownerId })
         if (!result.ok) {
           return reply.code(result.status).send({ error: result.code, message: result.message })
         }
@@ -193,7 +200,9 @@ export function buildGameRoutes(
     /** Se rinde la persona que juega contra una IA. */
     app.post<{ Params: { id: string } }>('/games/:id/resign', async (request, reply) => {
       const { id } = request.params
-      if (!(await store.get(id))) return gameNotFound(reply, id)
+      const record = await store.get(id)
+      if (!record) return gameNotFound(reply, id)
+      assertOwner(record, await session(request))
       if (await orchestrator.resign(id)) return reply.send({ resigned: true })
       return reply.code(409).send({ error: 'CANNOT_RESIGN', message: `Game "${id}" is over or is not played against an AI.` })
     })
@@ -203,13 +212,16 @@ export function buildGameRoutes(
       '/games/:id/resume-ai-loop',
       { config: limited((l) => l.startAILoop) },
       async (request, reply) => {
-        const record = await store.get(request.params.id)
-        if (record?.tournamentId) return tournamentGame(reply, record.id)
-        const result = await orchestrator.resume(request.params.id)
+        const { id } = request.params
+        const record = await store.get(id)
+        if (!record) return gameNotFound(reply, id)
+        if (record.tournamentId) return tournamentGame(reply, id)
+        assertOwner(record, await session(request))
+        const result = await orchestrator.resume(id)
         if (!result.ok) {
           return reply.code(result.status).send({ error: result.code, message: result.message })
         }
-        return reply.code(202).send({ resumed: true, gameId: request.params.id })
+        return reply.code(202).send({ resumed: true, gameId: id })
       },
     )
 
@@ -219,6 +231,7 @@ export function buildGameRoutes(
       const record = await store.get(id)
       if (!record) return gameNotFound(reply, id)
       if (record.tournamentId) return tournamentGame(reply, id)
+      assertOwner(record, await session(request))
       const stopped = orchestrator.stop(id) || (await orchestrator.abandonPaused(id))
       return reply.send({ stopped })
     })
@@ -289,7 +302,7 @@ export function buildGameRoutes(
     /** Providers de IA configurados (para selectores de la UI). */
     app.get('/ai-providers', async () => {
       return {
-        providers: [...aiRegistry.values()].map((p) => ({ id: p.id, displayName: p.displayName ?? p.id })),
+        providers: [...aiRegistry.values()].map((p) => ({ id: p.id, displayName: p.displayName ?? p.id, service: p.service })),
       }
     })
   }

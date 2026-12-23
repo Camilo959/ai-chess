@@ -8,6 +8,7 @@ import { ratings } from '../src/stats/elo.js'
 import { createTournamentManager } from '../src/tournaments/manager.js'
 import { nextStep, roundRobin } from '../src/tournaments/schedule.js'
 import type { GameSummary, Tournament, TournamentPairing } from '../src/types.js'
+import { ADMIN, people } from './people.js'
 
 const quiet = { info: () => {}, warn: () => {}, error: () => {} }
 const MATE = ['f3', 'e5', 'g4', 'Qh4#'] // ganan negras
@@ -147,10 +148,10 @@ function setup(brains: Record<string, Brain> = {}, store = new InMemoryGameStore
     options: { delayMs: 0, retryBaseMs: 1 },
   })
   const tournaments = createTournamentManager({ store, registry, orchestrator, log: quiet, delays: { quotaMs: 40, providerMs: 40, minMs: 40 } })
-  const app = buildApp({ store, aiRegistry: registry, orchestrator, tournaments, recoverOrphans: true })
+  const app = buildApp({ store, aiRegistry: registry, orchestrator, tournaments, accounts: people(), recoverOrphans: true })
   cleanups.push(() => app.close())
   const call = async (method: 'GET' | 'POST', url: string, payload?: object) => {
-    const res = await app.inject({ method, url, payload })
+    const res = await app.inject({ method, url, payload, headers: ADMIN })
     return { code: res.statusCode, ...res.json() }
   }
   return { app, store, calls, orchestrator, call, create: (body: object = {}) => call('POST', '/tournaments', { providerIds: ['a', 'b', 'c'], rounds: 1, mode: 'guided', ...body }) }

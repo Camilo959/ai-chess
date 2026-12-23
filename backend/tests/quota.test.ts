@@ -8,6 +8,7 @@ import { AIProviderError, type ChessAIMoveInput, type ChessAIProvider } from '..
 import { parseDurationMs, readRateLimit } from '../src/ai/rateLimit.js'
 import { InMemoryGameStore } from '../src/services/gameStore.js'
 import type { GameState } from '../src/types.js'
+import { ADMIN, people } from './people.js'
 
 // Mensajes reales de cada proveedor (recortados).
 const GROQ_DAILY =
@@ -63,11 +64,11 @@ function setup(white: Step[], black: Step[], options: Partial<LoopOptions> = {})
     options: { delayMs: 0, retryBaseMs: 0, ...options },
     log: { info() {}, warn() {}, error() {} },
   })
-  app = buildApp({ store, aiRegistry: registry, orchestrator, rateLimits: false })
+  app = buildApp({ store, aiRegistry: registry, orchestrator, accounts: people(), rateLimits: false })
   return { app, store, orchestrator, published, w, b }
 }
 
-const post = (a: FastifyInstance, url: string, payload?: object) => a.inject({ method: 'POST', url, payload })
+const post = (a: FastifyInstance, url: string, payload?: object) => a.inject({ method: 'POST', url, payload, headers: ADMIN })
 const PAIR = { whiteProviderId: 'w', blackProviderId: 'b' }
 
 describe('lectura de los límites de cuota', () => {

@@ -7,6 +7,36 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 14] — 2026-12-23
+
+### Añadido
+
+- **Inicio de sesión con GitHub** mediante Supabase Auth. Hace falta para empezar
+  partidas con IAs; ver partidas y mover los dos colores a mano sigue siendo libre.
+- **Límite diario**: 2 partidas por persona con la cuota del servidor.
+- **Claves propias** de Gemini y Groq en `/account`: con ellas se juega sin límite.
+  Se comprueban al guardarlas, se cifran y no se vuelven a mostrar.
+- `GET /me`, `PUT` y `DELETE /me/keys/:service`. Guía en `docs/login.md`.
+
+### Cambiado
+
+- Cada partida con IAs es de quien la empieza: nadie más puede mover, rendirse,
+  reanudarla ni detenerla. Las anteriores las maneja el administrador.
+- Los torneos los lleva solo el administrador.
+- Sin `SUPABASE_URL`, el backend no deja gastar cuota a nadie.
+
+### Base de datos
+
+- Columnas `owner_id` y `server_quota` en `games`; tablas `user_keys` y
+  `daily_games`. RLS activado también en `games`, sin políticas: la API pública de
+  Supabase no puede leer nada. Aplicar con `npx tsx scripts/migrate-db.ts`.
+
+### Verificación real
+
+- Entrada con una cuenta real de GitHub, partida corta contra Groq hasta rendirse,
+  permisos desde una ventana sin sesión y clave propia guardada y quitada. La
+  partida quedó a nombre de quien la creó y el servidor no registró errores.
+
 ## [Etapa 13] — 2026-12-23
 
 ### Añadido
