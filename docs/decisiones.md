@@ -3,6 +3,15 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-22 — Persona contra IA (Etapa 12)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Estadísticas | Aparte: la clasificación solo usa partidas entre IAs | El resultado depende de quién juegue, no solo del modelo |
+| Ayuda durante la partida | Se ve el razonamiento de la IA; Stockfish, solo al terminar | Su valoración sería una pista |
+| Tope de jugadas y victoria por ventaja | No se aplican | Sirven para ahorrar cuota entre IAs; aquí la persona decide si se rinde |
+| Partida en pausa por cuota | La persona puede reanudarla o detenerla sin perder | El fallo no es suyo |
+
 ## 2026-12-22 — Stockfish (Etapa 11)
 
 | Tema | Decisión | Motivo |
