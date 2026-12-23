@@ -12,6 +12,8 @@ import { InMemoryGameStore, type GameStore } from './services/gameStore.js'
 import { PostgresGameStore } from './services/postgresGameStore.js'
 import { GameHub } from './realtime/gameHub.js'
 import { buildLiveRoutes } from './routes/live.routes.js'
+import { buildTournamentRoutes } from './routes/tournaments.routes.js'
+import { createTournamentManager, type TournamentManager } from './tournaments/manager.js'
 import { routeLimits, type RouteLimits } from './rateLimits.js'
 
 /** Postgres (Supabase) con DATABASE_URL; memoria si falta — degradación elegante. */
@@ -29,6 +31,8 @@ export interface BuildAppOptions {
   hub?: GameHub
   /** Orquestador del loop IA-vs-IA. Por defecto, publica en el hub. */
   orchestrator?: Orchestrator
+  /** Encargado de los torneos. Por defecto, uno nuevo sobre el mismo almacén. */
+  tournaments?: TournamentManager
   /** Motor que valora las partidas. Sin él no hay análisis ni partidas decididas por ventaja. */
   engine?: Engine
   /** Logger de Fastify. Apagado por defecto para no ensuciar la salida de tests. */
@@ -71,19 +75,21 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.orchestrator ??
     createOrchestrator({ store, registry: aiRegistry, publisher: hub, analyst, log: app.log })
 
+  const tournaments = options.tournaments ?? createTournamentManager({ store, registry: aiRegistry, orchestrator, log: app.log })
+
   hub.startHeartbeat()
   app.addHook('onClose', async () => {
     hub.stopHeartbeat()
+    await tournaments.close()
     // Cada partida IA viva queda guardada en pausa antes de que el proceso termine.
     await orchestrator.stopAll()
     options.engine?.close()
   })
 
-  if (options.recoverOrphans) {
-    app.addHook('onReady', async () => {
-      await orchestrator.recoverOrphans()
-    })
-  }
+  app.addHook('onReady', async () => {
+    if (options.recoverOrphans) await orchestrator.recoverOrphans()
+    tournaments.start() // después: un torneo a medias reanuda sus partidas en pausa
+  })
 
   // CORS para el frontend (http://localhost:3001 en dev, configurable al desplegar).
   // Sin await: inject()/listen() esperan la cola de plugins internamente.
@@ -104,6 +110,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   })
   app.register(websocket)
   app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, limits, analyst))
+  app.register(buildTournamentRoutes(tournaments, limits))
   app.register(buildLiveRoutes(store, hub, orchestrator))
 
   app.setErrorHandler((error: FastifyError, _request, reply) => {

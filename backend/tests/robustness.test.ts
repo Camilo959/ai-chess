@@ -130,6 +130,7 @@ describe('rate-limit por IP', () => {
   it('responde 429 RATE_LIMITED al pasar el límite de la ruta', async () => {
     const { app } = setup({
       rateLimits: {
+        createTournament: { max: 100, timeWindow: '1 minute' },
         createGame: { max: 2, timeWindow: '1 minute' },
         move: { max: 100, timeWindow: '1 minute' },
         startAILoop: { max: 100, timeWindow: '1 minute' },

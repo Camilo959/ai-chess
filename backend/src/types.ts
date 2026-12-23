@@ -46,11 +46,12 @@ export interface RejectedAttempt {
 /**
  * Partida IA en pausa: el modelo no tuvo la culpa, así que nadie pierde.
  * - QUOTA: cuota agotada. - PROVIDER: el proveedor no responde o rechaza la petición.
- * - RESTART: el backend se apagó con la partida en curso.
+ * - RESTART: el backend se apagó con la partida en curso. - TIME: llegó al tope de tiempo.
+ * - MANUAL: se pausó el torneo al que pertenece.
  */
 export interface GamePause {
-  reason: 'QUOTA' | 'PROVIDER' | 'RESTART'
-  /** Modelo que falló y con qué error; no aplica a RESTART. */
+  reason: 'QUOTA' | 'PROVIDER' | 'RESTART' | 'TIME' | 'MANUAL'
+  /** Modelo que falló y con qué error, en QUOTA y PROVIDER. */
   providerId?: string
   code?: AIErrorCode
   at: string
@@ -70,7 +71,7 @@ export interface AIWait {
  * - FORFEIT: una IA agotó sus intentos de producir una jugada legal.
  * - ADJUDICATED: la decidió Stockfish (ventaja aplastante o tope de jugadas).
  * - RESIGNED: se rindió la persona que jugaba contra una IA.
- * - ABORTED: salvaguardas del loop (tope de tiempo, o de jugadas sin Stockfish) o stop manual.
+ * - ABORTED: tope de jugadas sin Stockfish, stop manual o torneo cancelado.
  */
 export interface GameOutcome {
   kind: 'FORFEIT' | 'ABORTED' | 'ADJUDICATED' | 'RESIGNED'
@@ -142,6 +143,7 @@ export interface GameState {
   whiteProviderId?: string
   blackProviderId?: string
   aiMode?: AIMode
+  tournamentId?: string
   /** Presente solo mientras la partida IA está en pausa. */
   pause?: GamePause
   /** Nota de la última jugada hecha por una IA. */
@@ -192,6 +194,8 @@ export interface GameRecord {
   whiteProviderId?: string
   blackProviderId?: string
   aiMode?: AIMode
+  /** Torneo al que pertenece: es él quien la empieza, la pausa y la reanuda. */
+  tournamentId?: string
   /** Partida IA en pausa, a la espera de reanudarse. */
   pause?: GamePause
   /** Último estado conocido; lo fija gameService al persistir. */
@@ -226,6 +230,7 @@ export interface ListGamesOptions {
   offset?: number
   providerId?: string
   status?: GameStatus
+  tournamentId?: string
 }
 
 export interface ListGamesResult {
@@ -289,6 +294,56 @@ export interface GameStats {
     finished: number
     aborted: number
   }
+}
+
+/** ELO de un modelo dentro de un modo. Solo compara a estos modelos entre sí. */
+export interface Rating {
+  providerId: string
+  elo: number
+  /** El ELO real está en elo ± margin con un 95 % de confianza. */
+  margin: number
+  games: number
+}
+
+export type TournamentStatus = 'RUNNING' | 'PAUSED' | 'FINISHED' | 'CANCELLED'
+
+export interface TournamentPairing {
+  round: number
+  white: string
+  black: string
+  /** Ausente hasta que empieza. */
+  gameId?: string
+}
+
+/** Liga de todos contra todos. Los resultados están en sus partidas. */
+export interface Tournament {
+  id: string
+  createdAt: string
+  finishedAt?: string
+  status: TournamentStatus
+  mode: AIMode
+  /** 1: cada pareja juega una vez. 2: ida y vuelta, una con cada color. */
+  rounds: 1 | 2
+  providerIds: string[]
+  pairings: TournamentPairing[]
+}
+
+export interface TournamentStanding {
+  providerId: string
+  played: number
+  wins: number
+  draws: number
+  losses: number
+  points: number
+}
+
+/** Lo que devuelve la API: el torneo con el estado de sus partidas y la tabla. */
+export interface TournamentView extends Tournament {
+  pairings: (TournamentPairing & Partial<Pick<GameSummary, 'status' | 'winner' | 'moveCount' | 'pause'>>)[]
+  standings: TournamentStanding[]
+  currentGameId?: string
+  /** Ningún modelo disponible: cuándo se volverá a intentar. */
+  waitingUntil?: string
 }
 
 /** Cuerpo de POST /games/:id/move. */

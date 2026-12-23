@@ -5,6 +5,7 @@ import { exportPgn } from '../chess/pgn.js'
 import type { ChessAIProvider } from '../ai/provider.js'
 import type { Orchestrator } from '../ai/orchestrator.js'
 import type { Analyst } from '../engine/analyst.js'
+import { ratings } from '../stats/elo.js'
 import {
   GameOverError,
   aiToMove,
@@ -65,6 +66,11 @@ const listQuerySchema = {
 } as const
 
 const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'RESIGNED', 'PAUSED']
+
+/** Sus partidas las gobierna el torneo: pararlas por separado lo dejaría cojo. */
+function tournamentGame(reply: FastifyReply, id: string) {
+  return reply.code(409).send({ error: 'TOURNAMENT_GAME', message: `Game "${id}" belongs to a tournament. Pause or cancel the tournament.` })
+}
 
 function gameNotFound(reply: FastifyReply, id: string) {
   return reply.code(404).send({
@@ -197,6 +203,8 @@ export function buildGameRoutes(
       '/games/:id/resume-ai-loop',
       { config: limited((l) => l.startAILoop) },
       async (request, reply) => {
+        const record = await store.get(request.params.id)
+        if (record?.tournamentId) return tournamentGame(reply, record.id)
         const result = await orchestrator.resume(request.params.id)
         if (!result.ok) {
           return reply.code(result.status).send({ error: result.code, message: result.message })
@@ -208,7 +216,9 @@ export function buildGameRoutes(
     /** Corte manual de un loop en curso o de una partida en pausa. */
     app.post<{ Params: { id: string } }>('/games/:id/stop-ai-loop', async (request, reply) => {
       const { id } = request.params
-      if (!(await store.get(id))) return gameNotFound(reply, id)
+      const record = await store.get(id)
+      if (!record) return gameNotFound(reply, id)
+      if (record.tournamentId) return tournamentGame(reply, id)
       const stopped = orchestrator.stop(id) || (await orchestrator.abandonPaused(id))
       return reply.send({ stopped })
     })
@@ -268,9 +278,12 @@ export function buildGameRoutes(
       },
     )
 
-    /** Estadísticas agregadas; con ?mode=, solo las partidas IA de ese modo. */
+    /** Estadísticas agregadas; con ?mode=, solo las partidas de ese modo, y su ELO. */
     app.get<{ Querystring: { mode?: AIMode } }>('/stats', { schema: { querystring: statsQuerySchema } }, async (request) => {
-      return store.stats({ mode: request.query.mode })
+      const { mode } = request.query
+      const stats = await store.stats({ mode })
+      // Cada modo tiene su clasificación: mezclarlos daría un ELO sin sentido.
+      return { ...stats, ratings: mode ? ratings(stats.headToHead) : [] }
     })
 
     /** Providers de IA configurados (para selectores de la UI). */

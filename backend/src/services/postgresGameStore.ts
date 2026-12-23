@@ -17,6 +17,7 @@ import type {
   ListGamesResult,
   MoveReasoning,
   StatsOptions,
+  Tournament,
   VersusHumans,
 } from '../types.js'
 
@@ -61,7 +62,7 @@ export class PostgresGameStore implements GameStore {
 
   async save(record: GameRecord): Promise<void> {
     await this.sql`
-      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, pause)
+      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, tournament_id, pause)
       values (
         ${record.id},
         ${record.createdAt},
@@ -74,6 +75,7 @@ export class PostgresGameStore implements GameStore {
         ${record.blackProviderId ?? null},
         ${record.outcome ? this.json(record.outcome) : null},
         ${record.aiMode ?? null},
+        ${record.tournamentId ?? null},
         ${record.pause ? this.json(record.pause) : null}
       )
       on conflict (id) do update set
@@ -86,6 +88,7 @@ export class PostgresGameStore implements GameStore {
         black_provider_id = excluded.black_provider_id,
         outcome = excluded.outcome,
         ai_mode = excluded.ai_mode,
+        tournament_id = excluded.tournament_id,
         pause = excluded.pause
     `
   }
@@ -94,27 +97,47 @@ export class PostgresGameStore implements GameStore {
     await this.sql`update games set analysis = ${this.json(analysis)} where id = ${id}`
   }
 
+  async saveTournament(t: Tournament): Promise<void> {
+    await this.sql`
+      insert into tournaments (id, created_at, data) values (${t.id}, ${t.createdAt}, ${this.json(t)})
+      on conflict (id) do update set data = excluded.data
+    `
+  }
+
+  async getTournament(id: string): Promise<Tournament | undefined> {
+    if (!UUID_RE.test(id)) return undefined
+    const rows = (await this.sql`select data from tournaments where id = ${id}`) as unknown as { data: Tournament }[]
+    return rows[0]?.data
+  }
+
+  async listTournaments(): Promise<Tournament[]> {
+    const rows = (await this.sql`select data from tournaments order by created_at desc limit 50`) as unknown as { data: Tournament }[]
+    return rows.map((r) => r.data)
+  }
+
   async list(options: ListGamesOptions = {}): Promise<ListGamesResult> {
     const limit = clampLimit(options.limit)
     const offset = Math.max(0, options.offset ?? 0)
     const providerId = options.providerId ?? null
     const status = options.status ?? null
+    const tournamentId = options.tournamentId ?? null
+    const matches = this.sql`
+      (${providerId}::text is null or white_provider_id = ${providerId} or black_provider_id = ${providerId})
+      and (${status}::text is null or status = ${status})
+      and (${tournamentId}::uuid is null or tournament_id = ${tournamentId})`
 
     // Sin razonamientos ni análisis: pesan y el historial no los muestra.
     const rows = (await this.sql`
       select id, created_at, finished_at, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, pause,
              jsonb_array_length(moves) as move_count
       from games
-      where (${providerId}::text is null or white_provider_id = ${providerId} or black_provider_id = ${providerId})
-        and (${status}::text is null or status = ${status})
+      where ${matches}
       order by created_at desc
       limit ${limit} offset ${offset}
     `) as unknown as SummaryRow[]
 
     const totals = (await this.sql`
-      select count(*)::int as total from games
-      where (${providerId}::text is null or white_provider_id = ${providerId} or black_provider_id = ${providerId})
-        and (${status}::text is null or status = ${status})
+      select count(*)::int as total from games where ${matches}
     `) as unknown as Array<{ total: number }>
 
     return { games: rows.map(rowToSummary), total: totals[0]?.total ?? 0 }
@@ -290,6 +313,7 @@ interface SummaryRow {
 }
 
 interface GameRow extends Omit<SummaryRow, 'move_count'> {
+  tournament_id: string | null
   moves: string[]
   move_reasonings: MoveReasoning[]
   analysis: GameAnalysis | null
@@ -312,6 +336,7 @@ function rowToRecord(row: GameRow): GameRecord {
     whiteProviderId: row.white_provider_id ?? undefined,
     blackProviderId: row.black_provider_id ?? undefined,
     aiMode: row.ai_mode ?? undefined,
+    tournamentId: row.tournament_id ?? undefined,
     pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
     analysis: row.analysis ?? undefined,
