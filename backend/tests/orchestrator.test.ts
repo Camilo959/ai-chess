@@ -6,6 +6,7 @@ import { AIProviderError, type ChessAIProvider, type ChessAIMoveInput } from '..
 import { InMemoryGameStore } from '../src/services/gameStore.js'
 import type { GamePublisher } from '../src/realtime/gameHub.js'
 import type { GameState } from '../src/types.js'
+import { ADMIN, people } from './people.js'
 
 // ---------------------------------------------------------------------------
 // Helpers: providers guionizados, publisher falso, app con todo inyectado
@@ -82,7 +83,7 @@ function buildTestApp(deps: {
     publisher,
     options: { delayMs: 0, ...deps.options },
   })
-  const app = buildApp({ store, aiRegistry: registry, orchestrator })
+  const app = buildApp({ store, aiRegistry: registry, orchestrator, accounts: people() })
   return { app, store, publisher, orchestrator }
 }
 
@@ -159,7 +160,7 @@ describe('orchestrator: loop IA-vs-IA', () => {
     expect(state.moveHistory).toEqual([])
 
     // El forfeit es terminal también para humanos y para la IA suelta.
-    const human = await app.inject({ method: 'POST', url: `/games/${id}/move`, payload: { move: 'e4' } })
+    const human = await app.inject({ method: 'POST', headers: ADMIN, url: `/games/${id}/move`, payload: { move: 'e4' } })
     expect(human.statusCode).toBe(400)
     expect(human.json().error).toBe('GAME_ALREADY_OVER')
 
@@ -289,7 +290,7 @@ describe('orchestrator: control manual y endpoints', () => {
     const id = await newGame(store)
 
     const start = await app.inject({
-      method: 'POST',
+      method: 'POST', headers: ADMIN,
       url: `/games/${id}/start-ai-loop`,
       payload: { whiteProviderId: 'hang-ai', blackProviderId: 'black-ai' },
     })
@@ -298,14 +299,14 @@ describe('orchestrator: control manual y endpoints', () => {
 
     await until(() => orchestrator.isRunning(id))
 
-    const human = await app.inject({ method: 'POST', url: `/games/${id}/move`, payload: { move: 'e4' } })
+    const human = await app.inject({ method: 'POST', headers: ADMIN, url: `/games/${id}/move`, payload: { move: 'e4' } })
     expect(human.statusCode).toBe(409)
     expect(human.json().error).toBe('AI_LOOP_IN_PROGRESS')
 
     const during = await getState(app, id)
     expect(during.aiLoopRunning).toBe(true)
 
-    const stop = await app.inject({ method: 'POST', url: `/games/${id}/stop-ai-loop` })
+    const stop = await app.inject({ method: 'POST', headers: ADMIN, url: `/games/${id}/stop-ai-loop` })
     expect(stop.statusCode).toBe(200)
     expect(stop.json().stopped).toBe(true)
     await until(() => !orchestrator.isRunning(id))
@@ -326,26 +327,26 @@ describe('orchestrator: control manual y endpoints', () => {
     })
     const id = await newGame(store)
 
-    const stopNone = await app.inject({ method: 'POST', url: `/games/${id}/stop-ai-loop` })
+    const stopNone = await app.inject({ method: 'POST', headers: ADMIN, url: `/games/${id}/stop-ai-loop` })
     expect(stopNone.statusCode).toBe(200)
     expect(stopNone.json().stopped).toBe(false)
 
     const first = await app.inject({
-      method: 'POST',
+      method: 'POST', headers: ADMIN,
       url: `/games/${id}/start-ai-loop`,
       payload: { whiteProviderId: 'hang-ai', blackProviderId: 'black-ai' },
     })
     expect(first.statusCode).toBe(202)
 
     const second = await app.inject({
-      method: 'POST',
+      method: 'POST', headers: ADMIN,
       url: `/games/${id}/start-ai-loop`,
       payload: { whiteProviderId: 'hang-ai', blackProviderId: 'black-ai' },
     })
     expect(second.statusCode).toBe(409)
     expect(second.json().error).toBe('LOOP_ALREADY_RUNNING')
 
-    await app.inject({ method: 'POST', url: `/games/${id}/stop-ai-loop` })
+    await app.inject({ method: 'POST', headers: ADMIN, url: `/games/${id}/stop-ai-loop` })
   })
 
   it('valida provider y partida antes de arrancar', async () => {
@@ -355,7 +356,7 @@ describe('orchestrator: control manual y endpoints', () => {
     const id = await newGame(store)
 
     const badProvider = await app.inject({
-      method: 'POST',
+      method: 'POST', headers: ADMIN,
       url: `/games/${id}/start-ai-loop`,
       payload: { whiteProviderId: 'no-existe', blackProviderId: 'black-ai' },
     })
@@ -363,7 +364,7 @@ describe('orchestrator: control manual y endpoints', () => {
     expect(badProvider.json().error).toBe('UNKNOWN_AI_PROVIDER')
 
     const badGame = await app.inject({
-      method: 'POST',
+      method: 'POST', headers: ADMIN,
       url: '/games/00000000-0000-4000-8000-000000000000/start-ai-loop',
       payload: { whiteProviderId: 'white-ai', blackProviderId: 'black-ai' },
     })

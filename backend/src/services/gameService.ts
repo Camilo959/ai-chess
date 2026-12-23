@@ -132,12 +132,11 @@ export async function setGamePause(store: GameStore, id: string, pause: GamePaus
   return toState(record, replayGame(record.moves))
 }
 
-/** Quita la pausa y devuelve la partida a su estado sobre el tablero. */
-export async function clearGamePause(store: GameStore, id: string): Promise<GameState | undefined> {
-  const view = await getGameView(store, id)
-  if (!view) return undefined
-  view.record.pause = undefined
-  view.record.lastStatus = deriveStatus(view.game)
-  await store.save(view.record)
-  return toState(view.record, view.game)
+/** Quita la pausa y guarda la partida en su estado sobre el tablero. */
+export async function clearGamePause(store: GameStore, record: GameRecord): Promise<GameState> {
+  const game = replayGame(record.moves)
+  record.pause = undefined
+  record.lastStatus = deriveStatus(game)
+  await store.save(record)
+  return toState(record, game)
 }

@@ -114,7 +114,30 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 409  | `GAME_NOT_PAUSED`    | Se intentó reanudar una partida que no está en pausa |
 | 409  | `GAME_NOT_OVER`      | Se pidió analizar una partida que se está jugando |
 | 503  | `ANALYSIS_UNAVAILABLE` | Stockfish está apagado (`ENGINE_NODES=0`)      |
+| 401  | `LOGIN_REQUIRED`     | Falta la sesión o caducó                          |
+| 403  | `NOT_YOUR_GAME`      | La partida es de otra persona                     |
+| 403  | `ADMIN_ONLY`         | Solo el administrador lleva los torneos           |
+| 403  | `GITHUB_REQUIRED`    | La cuenta no entró con GitHub                     |
+| 429  | `DAILY_LIMIT`        | Sin partidas hoy con la cuota del servidor        |
+| 400  | `KEY_REJECTED`       | El servicio rechaza la clave propia               |
+| 502  | `KEY_NOT_CHECKED`    | El servicio no contestó al comprobar la clave     |
+| 503  | `LOGIN_DISABLED`, `KEYS_DISABLED` | Falta configurar el login o el cifrado |
+| 503  | `LOGIN_UNAVAILABLE`  | No se pueden descargar las claves públicas de Supabase |
 | 500  | `INTERNAL_ERROR`     | Error inesperado del servidor                     |
+
+## Sesión y permisos (Etapa 14)
+
+Las rutas que gastan cuota o manejan una partida con IAs piden la sesión de Supabase:
+`Authorization: Bearer <token>`. En los ejemplos de abajo se omite. Quién puede hacer
+qué y cómo se configura, en [docs/login.md](../docs/login.md).
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /me` | Usuario, partidas de hoy y servicios con clave guardada |
+| `PUT /me/keys/:service` | Comprueba la clave (`{ "key": "..." }`) con `gemini` o `groq` y la guarda cifrada |
+| `DELETE /me/keys/:service` | La borra. Las partidas en marcha la usan hasta pausarse o terminar |
+
+El estado de la partida incluye `ownerId`, el id de quien la empezó.
 
 ## Loop autónomo IA vs IA (Etapa 4)
 
@@ -240,6 +263,8 @@ de API de los modelos.
 | `POST /start-ai-loop`, `/start-vs-ai` y `/resume-ai-loop` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
 | `POST /tournaments` por IP | 429 `RATE_LIMITED` | `RATE_TOURNAMENTS_PER_HOUR` (5/h) |
 | `POST /analysis` por IP | 429 `RATE_LIMITED` | `RATE_ANALYSES_PER_HOUR` (20/h) |
+| Partidas por persona con las claves del servidor | 429 `DAILY_LIMIT` | `DAILY_GAMES_PER_USER` (2 al día) |
+| `PUT /me/keys/:service` por IP | 429 `RATE_LIMITED` | `RATE_KEYS_PER_HOUR` (20/h) |
 | `POST /games` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
 | `POST /move` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
 
@@ -298,8 +323,8 @@ futuro replay), providers por bando, estado final, winner y desenlaces.
 
 Cualquier servicio que hable el protocolo **OpenAI-compatible chat
 completions** se conecta agregando UNA entrada a
-`src/ai/providers.config.ts` + su API key en `.env` (copiada de
-`.env.example`). No se escribe código por proveedor: el adaptador único
+`src/ai/providers.config.ts` (y su servicio, si es nuevo) + su API key en `.env`
+(copiada de `.env.example`). No se escribe código por proveedor: el adaptador único
 `OpenAICompatibleProvider` se parametriza por `baseURL`, `apiKeyEnvVar`,
 `model`, `supportsFunctionCalling` y `timeoutMs`.
 
@@ -326,7 +351,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 154 tests):
+Cobertura (Vitest, 181 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -350,6 +375,8 @@ Cobertura (Vitest, 154 tests):
   solo al final y estadísticas aparte.
 - `tests/tournament.test.ts` — calendario, qué partida toca según la cuota, torneo
   completo, pausa, cancelación, reinicio y ELO.
+- `tests/accounts.test.ts` — firma de las sesiones, cifrado de claves, permisos por
+  ruta, límite diario y partidas con claves propias.
 - `tests/live.test.ts` — hub y ruta WebSocket.
 - `tests/quota.test.ts` — límites de cuota, pausa y reanudación, telemetría y
   modos con o sin lista de jugadas.
@@ -371,9 +398,17 @@ backend/
 │   ├── server.ts              # entry point: carga .env y escucha en el puerto
 │   ├── app.ts                 # construye la app Fastify (testeable con inject)
 │   ├── rateLimits.ts          # límites por IP, configurables por entorno
+│   ├── failure.ts             # errores previstos de la API
+│   ├── accounts/
+│   │   ├── accounts.ts        # quién es cada persona, sus claves y su límite
+│   │   ├── accountStore.ts    # sus datos, en Postgres o en memoria
+│   │   ├── session.ts         # comprueba la firma de las sesiones
+│   │   └── secrets.ts         # cifra las claves propias
 │   ├── routes/
 │   │   ├── games.routes.ts    # partidas, loop IA, historial, stats y providers
 │   │   ├── tournaments.routes.ts # torneos
+│   │   ├── account.routes.ts  # /me: perfil y claves
+│   │   ├── session.ts         # sesión y permisos de cada petición
 │   │   └── live.routes.ts     # GET /games/:id/live (WebSocket)
 │   ├── services/
 │   │   ├── gameStore.ts       # interfaz GameStore + InMemoryGameStore

@@ -19,7 +19,7 @@ if (!url) {
   process.exit(1)
 }
 
-const sql = postgres(url, { max: 1 })
+const sql = postgres(url, { max: 1, onnotice: () => {} }) // sin los avisos de "ya existe"
 try {
   const schema = await readFile(join(import.meta.dirname, '..', 'sql', 'schema.sql'), 'utf8')
   await sql.unsafe(schema)

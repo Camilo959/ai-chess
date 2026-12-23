@@ -14,6 +14,8 @@ export interface ChessAIMoveInput {
    * 'unguided': no la recibe; `legalMoves` solo se usa para validar.
    */
   mode?: AIMode
+  /** Clave de API de quien juega. Sin ella, la del servidor. */
+  apiKey?: string
   /**
    * Motivo del rechazo del intento anterior (reintentos del orquestador):
    * se incluye en el prompt para que el modelo corrija el rumbo.
@@ -37,6 +39,8 @@ export interface ChessAIProvider {
   id: string
   /** Nombre legible para la UI (viene de la configuración). */
   displayName?: string
+  /** Servicio cuya clave de API usa (ver aiServices en providers.config.ts). */
+  service?: string
   getMove(input: ChessAIMoveInput): Promise<ChessAIMoveResult>
 }
 

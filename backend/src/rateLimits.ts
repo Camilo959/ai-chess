@@ -21,6 +21,8 @@ export function routeLimits() {
     analysis: { max: envInt('RATE_ANALYSES_PER_HOUR', 20), timeWindow: '1 hour' },
     /** Un torneo son decenas de partidas, aunque solo puede haber uno en marcha. */
     createTournament: { max: envInt('RATE_TOURNAMENTS_PER_HOUR', 5), timeWindow: '1 hour' },
+    /** Guardar una clave propia: cada intento pregunta a su servicio si vale. */
+    saveKey: { max: envInt('RATE_KEYS_PER_HOUR', 20), timeWindow: '1 hour' },
     createGame: { max: envInt('RATE_GAMES_PER_MINUTE', 30), timeWindow: '1 minute' },
     move: { max: envInt('RATE_MOVES_PER_MINUTE', 120), timeWindow: '1 minute' },
   } satisfies Record<string, RouteLimit>

@@ -34,6 +34,32 @@ alter table tournaments enable row level security;
 alter table games add column if not exists tournament_id uuid;
 create index if not exists games_tournament_idx on games (tournament_id) where tournament_id is not null;
 
+-- Etapa 14: login. Quién creó cada partida y si contó en su límite diario.
+alter table games add column if not exists owner_id uuid;
+alter table games add column if not exists server_quota boolean not null default false;
+-- El frontend lleva la clave pública de Supabase, que da acceso a su API: con RLS
+-- activado y sin políticas, esa API no puede leer ni escribir ninguna tabla.
+alter table games enable row level security;
+
+-- Claves de API propias, cifradas por el backend (USER_KEYS_SECRET).
+create table if not exists user_keys (
+  user_id uuid not null,
+  service text not null,
+  secret text not null,
+  saved_at timestamptz not null default now(),
+  primary key (user_id, service)
+);
+alter table user_keys enable row level security;
+
+-- Partidas de cada persona con la cuota del servidor, por día (UTC).
+create table if not exists daily_games (
+  user_id uuid not null,
+  day date not null,
+  games int not null,
+  primary key (user_id, day)
+);
+alter table daily_games enable row level security;
+
 create index if not exists games_created_at_idx on games (created_at desc);
 create index if not exists games_status_idx on games (status);
 create index if not exists games_white_provider_idx on games (white_provider_id);

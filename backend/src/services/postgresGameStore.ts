@@ -62,7 +62,7 @@ export class PostgresGameStore implements GameStore {
 
   async save(record: GameRecord): Promise<void> {
     await this.sql`
-      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, tournament_id, pause)
+      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, tournament_id, owner_id, server_quota, pause)
       values (
         ${record.id},
         ${record.createdAt},
@@ -76,6 +76,8 @@ export class PostgresGameStore implements GameStore {
         ${record.outcome ? this.json(record.outcome) : null},
         ${record.aiMode ?? null},
         ${record.tournamentId ?? null},
+        ${record.ownerId ?? null},
+        ${record.serverQuota ?? false},
         ${record.pause ? this.json(record.pause) : null}
       )
       on conflict (id) do update set
@@ -89,6 +91,8 @@ export class PostgresGameStore implements GameStore {
         outcome = excluded.outcome,
         ai_mode = excluded.ai_mode,
         tournament_id = excluded.tournament_id,
+        owner_id = excluded.owner_id,
+        server_quota = excluded.server_quota,
         pause = excluded.pause
     `
   }
@@ -314,6 +318,8 @@ interface SummaryRow {
 
 interface GameRow extends Omit<SummaryRow, 'move_count'> {
   tournament_id: string | null
+  owner_id: string | null
+  server_quota: boolean
   moves: string[]
   move_reasonings: MoveReasoning[]
   analysis: GameAnalysis | null
@@ -337,6 +343,8 @@ function rowToRecord(row: GameRow): GameRecord {
     blackProviderId: row.black_provider_id ?? undefined,
     aiMode: row.ai_mode ?? undefined,
     tournamentId: row.tournament_id ?? undefined,
+    ownerId: row.owner_id ?? undefined,
+    serverQuota: row.server_quota || undefined,
     pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
     analysis: row.analysis ?? undefined,

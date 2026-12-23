@@ -48,9 +48,10 @@ export interface RejectedAttempt {
  * - QUOTA: cuota agotada. - PROVIDER: el proveedor no responde o rechaza la petición.
  * - RESTART: el backend se apagó con la partida en curso. - TIME: llegó al tope de tiempo.
  * - MANUAL: se pausó el torneo al que pertenece.
+ * - LIMIT: su dueño ya no tiene claves propias ni partidas para hoy.
  */
 export interface GamePause {
-  reason: 'QUOTA' | 'PROVIDER' | 'RESTART' | 'TIME' | 'MANUAL'
+  reason: 'QUOTA' | 'PROVIDER' | 'RESTART' | 'TIME' | 'MANUAL' | 'LIMIT'
   /** Modelo que falló y con qué error, en QUOTA y PROVIDER. */
   providerId?: string
   code?: AIErrorCode
@@ -139,6 +140,8 @@ export interface GameState {
   legalMoves: string[]
   /** Historial completo de la partida en SAN, en orden. */
   moveHistory: string[]
+  /** Id de quien creó la partida: solo esa persona puede jugarla, pausarla o detenerla. */
+  ownerId?: string
   /** Providers de IA que juegan cada bando. Con uno solo, el otro lo lleva una persona. */
   whiteProviderId?: string
   blackProviderId?: string
@@ -190,6 +193,10 @@ export interface GameRecord {
   moves: string[]
   /** Desenlace administrativo; undefined mientras se juega. */
   outcome?: GameOutcome
+  /** Quien la empezó. Ausente en las de torneo, las que no tienen IA y las anteriores al login. */
+  ownerId?: string
+  /** Ya contó en el límite diario de su dueño. */
+  serverQuota?: boolean
   /** Providers de IA de cada bando. Con uno solo, el otro lo lleva una persona. */
   whiteProviderId?: string
   blackProviderId?: string

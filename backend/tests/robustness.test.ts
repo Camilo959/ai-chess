@@ -5,6 +5,7 @@ import { createOrchestrator } from '../src/ai/orchestrator.js'
 import type { ChessAIProvider } from '../src/ai/provider.js'
 import { NullPublisher } from '../src/realtime/gameHub.js'
 import { InMemoryGameStore } from '../src/services/gameStore.js'
+import { ADMIN, people } from './people.js'
 
 /** Provider que nunca responde: mantiene el loop vivo hasta que alguien lo corte. */
 const hanging = (id: string): ChessAIProvider => ({
@@ -33,13 +34,13 @@ function setup(opts: { maxConcurrent?: number; rateLimits?: Parameters<typeof bu
     options: { delayMs: 0, maxConcurrent: opts.maxConcurrent ?? 3 },
     log: { info() {}, warn() {}, error() {} },
   })
-  app = buildApp({ store, aiRegistry: registry, orchestrator, rateLimits: opts.rateLimits ?? false })
+  app = buildApp({ store, aiRegistry: registry, orchestrator, accounts: people(), rateLimits: opts.rateLimits ?? false })
   return { app, store, orchestrator }
 }
 
 const start = (a: FastifyInstance, id: string) =>
   a.inject({
-    method: 'POST',
+    method: 'POST', headers: ADMIN,
     url: `/games/${id}/start-ai-loop`,
     payload: { whiteProviderId: 'a', blackProviderId: 'b' },
   })
@@ -71,7 +72,7 @@ describe('límite de loops IA simultáneos', () => {
     const g2 = (await store.create()).id
 
     await start(app, g1)
-    await app.inject({ method: 'POST', url: `/games/${g1}/stop-ai-loop` })
+    await app.inject({ method: 'POST', headers: ADMIN, url: `/games/${g1}/stop-ai-loop` })
     await expect.poll(() => orchestrator.isRunning(g1)).toBe(false)
     expect((await start(app, g2)).statusCode).toBe(202)
   })
@@ -137,9 +138,9 @@ describe('rate-limit por IP', () => {
       },
     })
 
-    expect((await app.inject({ method: 'POST', url: '/games' })).statusCode).toBe(201)
-    expect((await app.inject({ method: 'POST', url: '/games' })).statusCode).toBe(201)
-    const res = await app.inject({ method: 'POST', url: '/games' })
+    expect((await app.inject({ method: 'POST', headers: ADMIN, url: '/games' })).statusCode).toBe(201)
+    expect((await app.inject({ method: 'POST', headers: ADMIN, url: '/games' })).statusCode).toBe(201)
+    const res = await app.inject({ method: 'POST', headers: ADMIN, url: '/games' })
     expect(res.statusCode).toBe(429)
     expect(res.json().error).toBe('RATE_LIMITED')
     // Las rutas sin límite siguen respondiendo.

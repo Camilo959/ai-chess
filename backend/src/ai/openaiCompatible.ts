@@ -12,6 +12,8 @@ import {
 export interface OpenAICompatibleConfig {
   id: string
   displayName: string
+  /** Servicio al que pertenece (ver aiServices): quien tenga clave propia de él, juega con ella. */
+  service?: string
   /** Raíz del endpoint OpenAI-compatible; el adaptador añade /chat/completions. */
   baseURL: string
   /** Nombre de la variable de entorno (backend/.env) que guarda la API key. */
@@ -67,6 +69,7 @@ const JSON_INSTRUCTION = {
 export class OpenAICompatibleProvider implements ChessAIProvider {
   readonly id: string
   readonly displayName: string
+  readonly service?: string
   private readonly cfg: OpenAICompatibleConfig
   private readonly fetchImpl: FetchLike
   private readonly timeoutMs: number
@@ -74,13 +77,14 @@ export class OpenAICompatibleProvider implements ChessAIProvider {
   constructor(cfg: OpenAICompatibleConfig, deps: OpenAICompatibleDeps = {}) {
     this.id = cfg.id
     this.displayName = cfg.displayName
+    this.service = cfg.service
     this.cfg = cfg
     this.fetchImpl = deps.fetchImpl ?? fetch
     this.timeoutMs = deps.timeoutMs ?? cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
 
   async getMove(input: ChessAIMoveInput): Promise<ChessAIMoveResult> {
-    const apiKey = process.env[this.cfg.apiKeyEnvVar]?.trim()
+    const apiKey = input.apiKey ?? process.env[this.cfg.apiKeyEnvVar]?.trim()
     if (!apiKey) {
       throw new AIProviderError(
         'REQUEST_FAILED',
