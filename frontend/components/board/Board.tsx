@@ -67,8 +67,11 @@ class Fallback extends Component<{ to: ReactNode; children: ReactNode; onError: 
   }
 }
 
-/** Tablero con selector de vista. La elección se recuerda en este navegador. */
-export default function Board({ controls = true, ...props }: BoardProps & { controls?: boolean }) {
+/**
+ * Tablero con selector de vista. La elección se recuerda en este navegador.
+ * `tools` son controles de la partida que van en la misma barra.
+ */
+export default function Board({ controls = true, tools, ...props }: BoardProps & { controls?: boolean; tools?: ReactNode }) {
   const [view, setView] = useView();
   const [broken, setBroken] = useState(false);
   const can3D = view !== null && !broken && hasWebGL();
@@ -86,13 +89,18 @@ export default function Board({ controls = true, ...props }: BoardProps & { cont
             </Fallback>
           ))}
       </div>
-      {controls && can3D && (
-        <div className="board-views" role="group" aria-label="Vista del tablero">
-          {(Object.keys(VIEWS) as View[]).map((v) => (
-            <button key={v} type="button" aria-pressed={v === shown} onClick={() => setView(v)}>
-              {VIEWS[v]}
-            </button>
-          ))}
+      {(tools || controls) && (
+        <div className="board-bar">
+          {tools}
+          {controls && can3D && (
+            <div className="board-views" role="group" aria-label="Vista del tablero">
+              {(Object.keys(VIEWS) as View[]).map((v) => (
+                <button key={v} type="button" aria-pressed={v === shown} onClick={() => setView(v)}>
+                  {VIEWS[v]}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

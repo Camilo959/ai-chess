@@ -3,13 +3,16 @@
 import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import Board from "./board/Board";
+import PgnLinks from "./PgnLinks";
+import ReplayControls from "./ReplayControls";
 import ScoreSheet from "./ScoreSheet";
 import type { GamePause, GameSnapshot } from "@/lib/api";
-import { formatDate, formatTime, MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
+import { formatDate, formatTime, illegalMoves, MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
 import { useGameLive, type LiveStatus } from "@/lib/live";
 import { describePosition } from "@/lib/position";
 import { isOver, useGame } from "@/lib/useGame";
 import { useProviders } from "@/lib/useProviders";
+import { usePastNotes, useReplay } from "@/lib/useReplay";
 
 const LIVE_LABEL: Record<LiveStatus, string> = {
   connecting: "Conectando",
@@ -41,7 +44,8 @@ function resultText(game: GameSnapshot, nameOf: (id: string | undefined, human?:
   if (game.isCheckmate) return `Jaque mate. Gana ${game.turn === "b" ? white : black}.`;
   if (game.status === "FORFEIT") {
     const [winner, loser] = game.outcome?.loser === "white" ? [black, white] : [white, black];
-    return `Gana ${winner}: ${loser} agotó sus intentos sin dar una jugada válida.`;
+    const proposed = illegalMoves(game.outcome?.rejected);
+    return `Gana ${winner}: ${loser} agotó sus intentos sin dar una jugada válida.${proposed && ` Propuso ${proposed}.`}`;
   }
   if (game.status === "ABORTED") {
     const reason = game.outcome?.reason ?? "";
@@ -78,7 +82,10 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const { nameOf } = useProviders();
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
   const moves = game?.moveHistory;
-  const position = useMemo(() => (moves ? describePosition(moves) : null), [moves]);
+  const total = moves?.length ?? 0;
+  const { ply, playing, go, togglePlay } = useReplay(total);
+  const past = usePastNotes(gameId, ply, total);
+  const position = useMemo(() => (moves ? describePosition(moves.slice(0, ply)) : null), [moves, ply]);
 
   if (loadError) {
     return (
@@ -100,8 +107,10 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
 
   const over = isOver(game);
   const isAIGame = Boolean(game.whiteProviderId && game.blackProviderId);
-  const canMove = !readOnly && !over && !loopRunning && !game.pause && !isAIGame;
-  const last = game.moveHistory.at(-1);
+  const reviewing = ply < total;
+  const canMove = !readOnly && !over && !loopRunning && !game.pause && !isAIGame && !reviewing;
+  const last = game.moveHistory[ply - 1];
+  const toMove = ply % 2 ? "negras" : "blancas";
 
   const play = (from: string, to: string) => {
     if (position.promotions.has(from + to)) setPromotion({ from, to });
@@ -125,8 +134,9 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
     );
   };
 
-  const note = game.lastNote;
+  const note = reviewing ? past.noteAt(ply) : game.lastNote;
   const attempts = note?.rejected?.length ?? 0;
+  const proposed = illegalMoves(note?.rejected);
 
   return (
     <main className="page game">
@@ -136,14 +146,15 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
 
       <div className="game-board">
         <Board
-          fen={game.fen}
+          fen={position.fen}
           lastMove={position.lastMove}
           check={position.check}
           targets={position.targets}
           onMove={canMove && !busy ? play : undefined}
-          label={`Tablero. ${last ? `Última jugada: ${last}. ` : ""}${over ? resultText(game, nameOf) : `Mueven ${game.turn === "w" ? "blancas" : "negras"}.`}`}
+          label={`Tablero. ${last ? `Última jugada: ${last}. ` : ""}${over && !reviewing ? resultText(game, nameOf) : `Mueven ${toMove}.`}`}
+          tools={total > 0 && <ReplayControls moves={game.moveHistory} ply={ply} playing={playing} onGo={go} onTogglePlay={togglePlay} />}
         />
-        {promotion && (
+        {promotion && canMove && (
           <div className="promotion" role="group" aria-label="Elegir pieza de promoción">
             <span>Coronar en</span>
             {PROMOTIONS.map(([code, name]) => (
@@ -165,8 +176,8 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
 
       <aside className="game-side">
         <p className="game-meta">
-          <span className="live" data-status={over || game.pause ? "over" : liveStatus}>
-            {over ? "Terminada" : game.pause ? "En pausa" : LIVE_LABEL[liveStatus]}
+          <span className="live" data-status={over || game.pause || reviewing ? "over" : liveStatus}>
+            {over ? "Terminada" : game.pause ? "En pausa" : reviewing ? "Repasando" : LIVE_LABEL[liveStatus]}
           </span>
           {game.aiMode && <span>{MODE_LABEL[game.aiMode]}</span>}
         </p>
@@ -183,15 +194,18 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
           {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
 
-        <ScoreSheet moves={game.moveHistory} />
+        <ScoreSheet moves={game.moveHistory} ply={ply} onSelect={go} />
+        {total > 0 && <PgnLinks gameId={gameId} />}
 
-        {note?.reasoning && (
+        {reviewing && past.failed && <p className="muted">No se pudieron cargar los razonamientos.</p>}
+        {note && (note.reasoning || attempts > 0) && (
           <figure className="reasoning">
-            <blockquote lang="es">{note.reasoning}</blockquote>
+            <blockquote lang="es">{note.reasoning ?? "Sin explicación."}</blockquote>
             <figcaption>
               {nameOf(note.providerId)} sobre {note.san}
               {note.latencyMs !== undefined && `, ${(note.latencyMs / 1000).toLocaleString("es", { maximumFractionDigits: 1 })} s`}
               {attempts > 0 && `, tras ${attempts} ${attempts === 1 ? "intento rechazado" : "intentos rechazados"}`}
+              {proposed && `: propuso ${proposed}`}
             </figcaption>
           </figure>
         )}

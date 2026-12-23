@@ -1,4 +1,4 @@
-import type { AIMode, GameStatus, GameSummary } from "./api";
+import type { AIMode, GameStatus, GameSummary, RejectedAttempt } from "./api";
 
 export const STATUS_LABEL: Record<GameStatus, string> = {
   ACTIVE: "En juego",
@@ -28,6 +28,14 @@ export function resultLabel(g: GameSummary): string {
   if (g.winner === "draw") return "Tablas";
   if (g.status === "ACTIVE" || g.status === "CHECK") return "En curso";
   return STATUS_LABEL[g.status];
+}
+
+const listFormat = new Intl.ListFormat("es", { type: "conjunction" });
+
+/** Jugadas ilegales que propuso una IA: "Ke4 y Qh9". Vacío si no dio ninguna. */
+export function illegalMoves(rejected: RejectedAttempt[] | undefined): string {
+  const moves = (rejected ?? []).filter((r) => r.code === "ILLEGAL_MOVE" && r.answer).map((r) => r.answer!.slice(0, 12));
+  return listFormat.format(new Set(moves));
 }
 
 export function formatTime(iso: string): string {

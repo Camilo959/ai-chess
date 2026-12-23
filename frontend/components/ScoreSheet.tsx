@@ -2,24 +2,40 @@
 
 import { useEffect, useRef } from "react";
 
-/** Planilla de la partida: una fila por turno, con la última jugada marcada. */
-export default function ScoreSheet({ moves }: { moves: string[] }) {
+/** Planilla de la partida: una fila por turno. Cada jugada lleva a su posición. */
+export default function ScoreSheet({ moves, ply, onSelect }: { moves: string[]; ply: number; onSelect: (ply: number) => void }) {
   const box = useRef<HTMLDivElement>(null);
 
-  // La última jugada siempre a la vista, sin mover el resto de la página.
+  // La jugada que se ve, siempre a la vista, sin mover el resto de la página.
   useEffect(() => {
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [moves.length]);
+    const list = box.current;
+    if (!list) return;
+    const row = list.querySelector("[aria-current]")?.closest("tr");
+    if (!row) {
+      list.scrollTop = 0;
+      return;
+    }
+    const top = row.offsetTop;
+    const bottom = top + row.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+  }, [ply, moves.length]);
 
   if (moves.length === 0) return <p className="sheet-empty">Aún no hay jugadas.</p>;
 
   const rows = Array.from({ length: Math.ceil(moves.length / 2) }, (_, i) => [moves[i * 2], moves[i * 2 + 1]]);
-  const cell = (san: string | undefined, ply: number) => (
-    <td aria-current={ply === moves.length ? "true" : undefined}>{san && <span>{san}</span>}</td>
+  const cell = (san: string | undefined, n: number) => (
+    <td>
+      {san && (
+        <button type="button" aria-current={n === ply ? "step" : undefined} onClick={() => onSelect(n)}>
+          {san}
+        </button>
+      )}
+    </td>
   );
 
   return (
-    <div className="sheet" ref={box} tabIndex={0} role="region" aria-label="Jugadas de la partida">
+    <div className="sheet" ref={box} role="region" aria-label="Jugadas de la partida">
       <table>
         <thead className="visually-hidden">
           <tr>

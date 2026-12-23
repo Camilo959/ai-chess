@@ -181,11 +181,49 @@ h2 {
   height: 100%;
 }
 
+.board-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem 2.5rem;
+  margin-top: 0.5rem;
+  min-height: 2.75rem;
+}
+
 .board-views {
   display: flex;
-  justify-content: center;
   gap: 1.25rem;
-  margin-top: 0.75rem;
+}
+
+.replay {
+  display: flex;
+  align-items: center;
+}
+
+.replay button {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  padding: 0;
+  border: 0;
+}
+
+.replay button[aria-disabled] {
+  color: var(--line);
+  cursor: default;
+}
+
+.replay button[aria-disabled]:hover {
+  background: none;
+}
+
+/* Ancho fijo: el texto cambia en cada jugada y no debe mover los botones. */
+.replay-move {
+  width: 5.5rem;
+  padding-left: 0.5rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .board-views button {
@@ -315,6 +353,7 @@ h2 {
 }
 
 .sheet {
+  position: relative;
   max-height: 17rem;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -341,15 +380,30 @@ h2 {
   border-bottom: 1px solid var(--paper-2);
 }
 
-.sheet td span {
-  display: inline-block;
+.sheet td button {
+  min-height: 0;
   padding: 0.18rem 0.5rem;
   margin-left: -0.5rem;
+  border: 0;
+  border-radius: 0;
 }
 
-.sheet td[aria-current] span {
+.sheet td button:focus-visible {
+  outline-offset: -2px;
+}
+
+.sheet td button[aria-current] {
   background: var(--ink);
   color: var(--paper);
+}
+
+.pgn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+  color: var(--ink-2);
+  font-size: 0.9rem;
 }
 
 .sheet-empty {
@@ -624,5 +678,12 @@ select:hover:not(:disabled) {
 
   .sheet {
     max-height: 13rem;
+  }
+
+  /* Al repasar en el móvil, el razonamiento queda junto al tablero. */
+  .reasoning {
+    order: -1;
+    padding-top: 0;
+    border-top: 0;
   }
 }
