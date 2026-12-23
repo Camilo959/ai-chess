@@ -14,18 +14,19 @@ cosa y hace otra.
 | 10. Replay y PGN | Repasar la partida jugada a jugada con el razonamiento | Hecha |
 | 11. Stockfish | Evaluación, errores y precisión, calculados en el backend y guardados | Hecha |
 | 12. Humano vs IA | Elegir color y rival, rendirse, estadísticas aparte | Hecha |
-| 13. Torneos y ELO | Cola que continúa sola cuando vuelve la cuota | Siguiente |
-| 14. Login y API keys propias | GitHub; claves cifradas; solo quien crea la partida puede detenerla | Pendiente |
+| 13. Torneos y ELO | Liga que continúa sola cuando vuelve la cuota | Hecha |
+| 14. Login y API keys propias | GitHub; claves cifradas; solo quien crea la partida puede detenerla | Siguiente |
 | 15. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Al final |
 
 ## Cosas que no se deben olvidar
 
-- **Etapa 13:** el ELO será orientativo con pocas partidas; la web debe decirlo.
-  Llegar al tope de tiempo (30 min) aún termina la partida sin resultado.
 - **Etapa 14:** ahora cualquiera con el enlace puede mover o rendirse en la partida
   de otra persona.
+- **Etapa 14:** cualquiera puede empezar, pausar o cancelar un torneo.
 - **Etapa 14:** antes de poner la clave pública de Supabase en el frontend hay que
   activar RLS en la tabla `games`; ahora está desactivado.
+- **Etapa 15:** los torneos solo avanzan con el backend encendido. Un plan que lo
+  duerma sin visitas (el gratuito de Render, por ejemplo) los detendría.
 - **Etapa 15:** el paquete `stockfish` ocupa 196 MB instalado, aunque solo se usan
   2 MB; conviene borrar el resto en la imagen. Con poca CPU, cada jugada tardará
   hasta 3 s en analizarse.

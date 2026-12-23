@@ -3,6 +3,17 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-23 — Torneos y ELO (Etapa 13)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Formato | Todos contra todos; las vueltas se eligen al crearlo | A ida y vuelta es más justo; a una, tarda la mitad |
+| Cuota | El torneo la usa toda, con una partida a la vez y botón de pausa | Avanza lo más rápido posible; para jugar, se pausa |
+| Partidas que cuentan para el ELO | Todas entre dos modelos distintos y con resultado, por modo | Más datos: se estabiliza antes |
+| Cálculo del ELO | Todos los resultados a la vez (máxima verosimilitud), con margen del 95 % | Los modelos no mejoran entre partidas, así que el orden no debe influir |
+| 30 minutos de partida | Queda en pausa (antes, sin resultado) | No perder la cuota gastada |
+| Partidas de un torneo | No se paran ni reanudan por separado | El torneo quedaría a medias |
+
 ## 2026-12-22 — Persona contra IA (Etapa 12)
 
 | Tema | Decisión | Motivo |

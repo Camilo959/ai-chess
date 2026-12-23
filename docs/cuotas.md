@@ -32,6 +32,16 @@ menos una partida al día por modelo.
 | Red caída, timeout o error del proveedor | 3 reintentos (2, 8 y 32 s) y, si sigue, en pausa |
 | Clave o modelo incorrectos | En pausa a la primera: repetir no lo arregla |
 | El backend se apaga o se cae | En pausa |
+| La partida lleva 30 min | En pausa |
 
 Una partida en pausa se reanuda con el botón de la partida o con
 `POST /games/:id/resume-ai-loop`.
+
+## En un torneo
+
+Las reanuda el torneo. Mientras un modelo no tiene cuota, juega las partidas de los
+demás. Vuelve a intentarlo cuando indica el proveedor; si no lo dice, al cabo de
+1 hora (cuota) o de 15 minutos (servicio caído).
+
+Una liga de 5 modelos a ida y vuelta son 20 partidas, 8 por modelo: unos 8 días con
+Groq si duran 60 jugadas, menos si Stockfish las decide antes.
