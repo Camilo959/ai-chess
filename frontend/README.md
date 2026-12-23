@@ -25,9 +25,12 @@ Usa el puerto **3001** porque el 3000 lo ocupa el backend.
 | Variable              | Default                 | Para qué                                                    |
 | --------------------- | ----------------------- | ----------------------------------------------------------- |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:3000` | URL del backend, para REST y WebSocket (http→ws, https→wss) |
+| `NEXT_PUBLIC_SUPABASE_URL` | — | Proyecto de Supabase, para entrar con GitHub |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | — | Su clave pública |
 
-En local no hace falta configurarla. Para cambiarla, copia `.env.example` a
-`.env.local`.
+Se ponen en `.env.local` (copia `.env.example`). Sin las dos de Supabase no aparece
+el inicio de sesión y solo se puede mirar o mover los dos colores a mano. Pasos en
+[docs/login.md](../docs/login.md).
 
 Ojo: las variables `NEXT_PUBLIC_` se incrustan en el bundle en tiempo de
 *build* — al desplegar hay que rebuild con ellas presentes. Si el frontend se
@@ -55,9 +58,10 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
 - **`/game/[id]/watch`** — espectador: el mismo tablero, sin mover piezas. Se
   puede entrar a mitad de partida.
 - **`/games`** — historial con filtros por modelo y estado, y paginación.
-- **`/tournaments`** — empezar un torneo y ver los anteriores.
-- **`/tournaments/[id]`** — clasificación en tabla cruzada, partidas y botones para
-  pausarlo o cancelarlo. Se actualiza cada 5 s mientras está en marcha.
+- **`/tournaments`** — todos los torneos y, para el administrador, empezar otro.
+- **`/tournaments/[id]`** — clasificación en tabla cruzada, partidas y, para el
+  administrador, botones para pausarlo o cancelarlo. Se actualiza cada 5 s mientras está en marcha.
+- **`/account`** — partidas de hoy, claves propias y cerrar sesión.
 - **`/stats`** — ELO y resultados por modelo, enfrentamientos directos y, aparte,
   partidas contra personas.
 
@@ -77,6 +81,13 @@ escucha. Las jugadas siempre entran por REST.
    directo".
 4. Si una IA tiene que esperar cuota, el backend envía `aiWait` y la partida
    muestra hasta qué hora espera.
+
+## Sesión
+
+`lib/auth.ts` entra con GitHub y guarda la sesión en el navegador;
+`lib/account.tsx` la comparte con toda la web junto al perfil (`GET /me`). Las
+peticiones que gastan cuota o manejan una partida llevan el token (`signed()` en
+`lib/api.ts`). Ocultar un botón es solo comodidad: los permisos los aplica el backend.
 
 ## Repasar una partida
 
@@ -120,6 +131,7 @@ frontend/
 │   ├── tournaments/page.tsx    # torneos y formulario
 │   ├── tournaments/[id]/page.tsx # un torneo
 │   ├── stats/page.tsx          # estadísticas
+│   ├── account/page.tsx        # cuenta y claves propias
 │   └── globals.css             # estilos
 ├── components/
 │   ├── GameView.tsx            # partida: jugador y espectador
@@ -132,7 +144,9 @@ frontend/
 │   ├── Nav.tsx                 # navegación
 │   └── board/                  # tablero: selector de vista, 3D y 2D
 └── lib/
+    ├── account.tsx             # quién tiene la sesión y su perfil
     ├── api.ts                  # cliente REST tipado
+    ├── auth.ts                 # entrar y salir (Supabase Auth)
     ├── labels.ts               # textos de estados y fechas
     ├── live.ts                 # useGameLive: WebSocket con reconexión
     ├── position.ts             # posición, destinos legales e identidad de piezas

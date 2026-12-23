@@ -4,6 +4,8 @@
  * La URL base viene de NEXT_PUBLIC_API_URL (configúrala al desplegar);
  * por defecto apunta al backend local.
  */
+import { sessionToken } from "./auth";
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 
 export type GameStatus =
@@ -21,9 +23,9 @@ export type GameStatus =
 /** guided: las IAs reciben la lista de jugadas legales. unguided: no. */
 export type AIMode = "guided" | "unguided";
 
-/** Partida IA en pausa (cuota, proveedor, reinicio, tiempo o torneo pausado): nadie pierde. */
+/** Partida IA en pausa (cuota, proveedor, reinicio, tiempo, torneo pausado o límite diario): nadie pierde. */
 export interface GamePause {
-  reason: "QUOTA" | "PROVIDER" | "RESTART" | "TIME" | "MANUAL";
+  reason: "QUOTA" | "PROVIDER" | "RESTART" | "TIME" | "MANUAL" | "LIMIT";
   providerId?: string;
   at: string;
   retryAt?: string;
@@ -110,6 +112,8 @@ export interface GameState {
   isStalemate: boolean;
   legalMoves: string[];
   moveHistory: string[];
+  /** Quien la creó: solo esa persona puede jugarla, reanudarla o detenerla. */
+  ownerId?: string;
   /** Modelo de IA de cada bando. Con uno solo, el otro lo lleva una persona. */
   whiteProviderId?: string;
   blackProviderId?: string;
@@ -240,6 +244,30 @@ export interface Tournament {
 export interface AIProviderInfo {
   id: string;
   displayName: string;
+  /** Servicio cuya clave de API usa (ver Profile.services). */
+  service?: string;
+}
+
+export interface AIService {
+  id: string;
+  name: string;
+  /** Página donde se crea una clave. */
+  keysUrl: string;
+  /** Cuándo guardó su clave. Ausente si no tiene. */
+  savedAt?: string;
+}
+
+/** La cuenta de quien tiene la sesión. */
+export interface Profile {
+  id: string;
+  /** Usuario de GitHub. */
+  login: string;
+  /** Dueño del servidor: juega sin límite y lleva los torneos. */
+  admin: boolean;
+  /** Partidas de hoy con la cuota del servidor. Ausente si no tiene límite. */
+  daily?: { limit: number; used: number; resetsAt: string };
+  services: AIService[];
+  canSaveKeys: boolean;
 }
 
 /** Error de la API: usa el `message` del backend cuando viene en la respuesta. */
@@ -274,6 +302,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+/** Petición con la sesión de quien usa la web, si la tiene. */
+async function signed<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const token = await sessionToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return request<T>(path, { ...init, headers });
+}
+
 /** Errores del backend con texto para el usuario en vez del mensaje técnico. */
 const FRIENDLY_ERRORS: Record<string, string> = {
   GAME_NOT_FOUND: "Esta partida no existe o se borró.",
@@ -295,8 +331,42 @@ const FRIENDLY_ERRORS: Record<string, string> = {
     "Ya hay demasiadas partidas IA en curso en el servidor. Espera a que termine alguna o mira una en vivo desde el historial.",
   GAME_PAUSED: "La partida está en pausa. Reanúdala o detenla.",
   GAME_NOT_PAUSED: "La partida ya no está en pausa.",
+  LOGIN_REQUIRED: "Tu sesión no está iniciada o ha caducado. Entra con GitHub y vuelve a intentarlo.",
+  LOGIN_DISABLED: "Este servidor no tiene configurado el inicio de sesión.",
+  LOGIN_UNAVAILABLE: "Ahora mismo no se puede comprobar tu sesión. Prueba en un momento.",
+  GITHUB_REQUIRED: "Para jugar hay que entrar con GitHub.",
+  NOT_YOUR_GAME: "Solo quien creó esta partida puede hacer eso.",
+  ADMIN_ONLY: "Solo el dueño del servidor puede hacer eso.",
+  DAILY_LIMIT: "Ya jugaste tus partidas de hoy. Guarda tus claves en Cuenta para seguir sin límite.",
+  KEY_REJECTED: "El servicio rechaza esa clave. Comprueba que está completa y activa.",
+  KEY_NOT_CHECKED: "El servicio no contesta y no se pudo comprobar la clave. Prueba en un momento.",
+  KEYS_DISABLED: "Este servidor no tiene activado el guardado de claves.",
   RATE_LIMITED: "Has hecho demasiadas solicitudes seguidas. Espera un poco y vuelve a intentarlo.",
 };
+
+export function getProfile(): Promise<Profile> {
+  return signed<Profile>("/me");
+}
+
+/** Comprueba la clave con su servicio y la guarda cifrada. */
+export async function saveKey(service: string, key: string): Promise<Profile> {
+  try {
+    return await signed<Profile>(`/me/keys/${encodeURIComponent(service)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    });
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "INVALID_REQUEST") {
+      throw new ApiError("Eso no parece una clave de API. Cópiala entera, sin espacios.", err.status, err.code);
+    }
+    throw err;
+  }
+}
+
+export function deleteKey(service: string): Promise<Profile> {
+  return signed<Profile>(`/me/keys/${encodeURIComponent(service)}`, { method: "DELETE" });
+}
 
 export function createGame(): Promise<GameState> {
   return request<GameState>("/games", { method: "POST" });
@@ -326,7 +396,7 @@ export async function getPgn(id: string): Promise<string> {
 }
 
 export function sendMove(id: string, move: string): Promise<GameState> {
-  return request<GameState>(`/games/${encodeURIComponent(id)}/move`, {
+  return signed<GameState>(`/games/${encodeURIComponent(id)}/move`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ move }),
@@ -359,7 +429,7 @@ export function startAILoop(
   blackProviderId: string,
   mode: AIMode,
 ): Promise<{ started: boolean }> {
-  return request<{ started: boolean }>(`/games/${encodeURIComponent(gameId)}/start-ai-loop`, {
+  return signed<{ started: boolean }>(`/games/${encodeURIComponent(gameId)}/start-ai-loop`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ whiteProviderId, blackProviderId, mode }),
@@ -373,7 +443,7 @@ export function startVersusAI(
   humanColor: "white" | "black",
   mode: AIMode,
 ): Promise<{ started: boolean }> {
-  return request<{ started: boolean }>(`/games/${encodeURIComponent(gameId)}/start-vs-ai`, {
+  return signed<{ started: boolean }>(`/games/${encodeURIComponent(gameId)}/start-vs-ai`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ providerId, humanColor, mode }),
@@ -381,7 +451,7 @@ export function startVersusAI(
 }
 
 export function resignGame(gameId: string): Promise<{ resigned: boolean }> {
-  return request<{ resigned: boolean }>(`/games/${encodeURIComponent(gameId)}/resign`, { method: "POST" });
+  return signed<{ resigned: boolean }>(`/games/${encodeURIComponent(gameId)}/resign`, { method: "POST" });
 }
 
 export function listTournaments(): Promise<{ tournaments: Tournament[] }> {
@@ -393,7 +463,7 @@ export function getTournament(id: string): Promise<Tournament> {
 }
 
 export function createTournament(providerIds: string[], rounds: 1 | 2, mode: AIMode): Promise<Tournament> {
-  return request<Tournament>("/tournaments", {
+  return signed<Tournament>("/tournaments", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ providerIds, rounds, mode }),
@@ -401,13 +471,13 @@ export function createTournament(providerIds: string[], rounds: 1 | 2, mode: AIM
 }
 
 export function tournamentAction(id: string, action: TournamentAction): Promise<Tournament> {
-  return request<Tournament>(`/tournaments/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+  return signed<Tournament>(`/tournaments/${encodeURIComponent(id)}/${action}`, { method: "POST" });
 }
 
 export function resumeAILoop(gameId: string): Promise<{ resumed: boolean }> {
-  return request<{ resumed: boolean }>(`/games/${encodeURIComponent(gameId)}/resume-ai-loop`, { method: "POST" });
+  return signed<{ resumed: boolean }>(`/games/${encodeURIComponent(gameId)}/resume-ai-loop`, { method: "POST" });
 }
 
 export function stopAILoop(gameId: string): Promise<{ stopped: boolean }> {
-  return request<{ stopped: boolean }>(`/games/${encodeURIComponent(gameId)}/stop-ai-loop`, { method: "POST" });
+  return signed<{ stopped: boolean }>(`/games/${encodeURIComponent(gameId)}/stop-ai-loop`, { method: "POST" });
 }

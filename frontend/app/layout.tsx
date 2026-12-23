@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Archivo } from "next/font/google";
 import Nav from "@/components/Nav";
+import { AccountProvider } from "@/lib/account";
 import "./globals.css";
 
 // El eje de anchura da la voz condensada de los titulares sin otra familia.
@@ -17,8 +18,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="es" className={archivo.className}>
       <body>
-        <Nav />
-        {children}
+        <AccountProvider>
+          <Nav />
+          {children}
+        </AccountProvider>
       </body>
     </html>
   );

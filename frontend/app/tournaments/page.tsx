@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useAccount } from "@/lib/account";
 import { createTournament, listTournaments, type AIMode, type Tournament } from "@/lib/api";
 import { formatDate, leaders, MODE_HELP, MODE_LABEL, ROUNDS_HELP, ROUNDS_LABEL, TOURNAMENT_LABEL } from "@/lib/labels";
 import { useProviders } from "@/lib/useProviders";
@@ -98,6 +99,7 @@ function NewTournament() {
 /** Torneos jugados y en marcha, y el formulario para empezar otro. */
 export default function TournamentsPage() {
   const { nameOf } = useProviders();
+  const { profile } = useAccount();
   const [tournaments, setTournaments] = useState<Tournament[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,12 +116,13 @@ export default function TournamentsPage() {
       <h1>Torneos</h1>
       {error && <p className="error" role="alert">{error}</p>}
       {!tournaments && !error && <p className="muted">Cargando torneos…</p>}
-      {running && (
+      {running && profile?.admin && (
         <p>
           Hay un torneo en marcha. Para empezar otro, <Link href={`/tournaments/${running.id}`}>páusalo o cancélalo</Link>.
         </p>
       )}
-      {tournaments && !running && <NewTournament />}
+      {tournaments && !running && profile?.admin && <NewTournament />}
+      {tournaments && !tournaments.length && !profile?.admin && <p className="muted">Aún no se ha jugado ningún torneo.</p>}
 
       {tournaments && tournaments.length > 0 && (
         <section className="recent">
