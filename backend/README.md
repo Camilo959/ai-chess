@@ -122,7 +122,9 @@ curl -X POST http://localhost:3000/games/<id>/stop-ai-loop
 
 - `mode`: `guided` (por defecto) da a los modelos la lista de jugadas legales;
   `unguided` solo la posición, y pueden equivocarse.
-- `GET /games/:id` incluye `aiLoopRunning` y, si procede, `pause`.
+- `GET /games/:id` incluye `aiLoopRunning` y, si procede, `pause`, `lastNote`
+  (razonamiento y datos de la última jugada de IA) y `aiWait` (hasta cuándo
+  espera cuota la IA que tiene el turno).
 - Mientras el loop corre, `POST /move` y `POST /ai-move` responden
   **409 `AI_LOOP_IN_PROGRESS`**.
 - **Reintentos**: hasta `AI_LOOP_MAX_ATTEMPTS` (3) por jugada; cada rechazo
@@ -245,7 +247,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 94 tests):
+Cobertura (Vitest, 95 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids

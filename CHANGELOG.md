@@ -7,6 +7,34 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 9] — 2026-12-22
+
+Interfaz nueva, con la idea de una sala de torneo: el tablero manda y la planilla
+va al lado.
+
+### Añadido
+
+- **Tablero 3D** con piezas generadas por código y animaciones de 260 ms. Tres
+  vistas: 3D, 3D desde arriba y 2D. En reposo no dibuja nada.
+- Mover tocando pieza y destino, arrastrando o escribiendo la jugada. Al coronar
+  se elige la pieza (antes siempre era dama).
+- Marcas de última jugada, jaque y destinos posibles.
+- Razonamiento de la última jugada de IA, con el tiempo que tardó.
+- Aviso de hasta qué hora espera cuota una IA (`aiWait`).
+- `lastNote` en `GET /games/:id` y en el WebSocket. 95 tests (1 nuevo).
+
+### Cambiado
+
+- Rediseño de todas las pantallas según `docs/diseno.md`, también en el móvil.
+- Los modelos aparecen por su nombre, no por su id.
+- Los errores más comunes del backend se muestran en español.
+
+### Verificación real
+
+- En navegador, con un backend simulado: animación, captura, promoción,
+  arrastre, 2D, teclado, partida en directo, espera, pausa y final. Sin gastar
+  cuota de las IAs.
+
 ## [Etapa 8] — 2026-12-22
 
 La base para comparar modelos: nadie pierde por falta de cuota y cada jugada de
