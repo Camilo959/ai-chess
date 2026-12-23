@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getGame, requestAnalysis, resumeAILoop, sendMove, stopAILoop, type AIWait, type GameSnapshot } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getGame, requestAnalysis, resignGame, resumeAILoop, sendMove, stopAILoop, type AIWait, type GameSnapshot } from "./api";
 import type { LiveMessage } from "./live";
+import { toSan } from "./position";
 
 export function isOver(g: GameSnapshot): boolean {
   return g.isCheckmate || g.isDraw || g.isStalemate || Boolean(g.outcome);
 }
 
+const analyzedCount = (g: GameSnapshot) => g.analysis?.evals.length ?? 0;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : "Error inesperado");
 
 /**
@@ -27,6 +29,7 @@ export function useGame(gameId: string) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<{ san: string; after: number } | null>(null);
   const [loopRunning, setLoopRunning] = useState(false);
   const [wait, setWait] = useState<AIWait | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -37,7 +40,6 @@ export function useGame(gameId: string) {
   const apply = useCallback((next: GameSnapshot) => {
     knownRef.current = next;
     setGame(next);
-    // aiLoopRunning no viene en las respuestas a jugadas manuales.
     if (next.aiLoopRunning !== undefined) setLoopRunning(next.aiLoopRunning);
     if (isOver(next)) setLoopRunning(false);
     setWait(next.aiWait ?? null);
@@ -86,10 +88,9 @@ export function useGame(gameId: string) {
 
       const version = incoming.moveHistory.length;
       const knownVersion = known.moveHistory.length;
-      const analyzed = (g: GameSnapshot) => g.analysis?.evals.length ?? 0;
-      if (version === knownVersion && (incoming.status !== known.status || analyzed(incoming) > analyzed(known))) {
-        return apply(incoming);
-      }
+      const newEvals = analyzedCount(incoming) > analyzedCount(known);
+      if (version === knownVersion && newEvals && isOver(incoming)) setAnalyzing(true);
+      if (version === knownVersion && (incoming.status !== known.status || newEvals)) return apply(incoming);
       if (version === knownVersion) setWait(incoming.aiWait ?? null);
       if (version <= knownVersion) return;
       if (version === knownVersion + 1) apply(incoming);
@@ -106,8 +107,12 @@ export function useGame(gameId: string) {
       busyRef.current = true;
       setBusy(true);
       setActionError(null);
+      const san = toSan(known.moveHistory, move);
+      if (san) setSent({ san, after: known.moveHistory.length });
       try {
-        apply(await sendMove(known.id, move));
+        const next = await sendMove(known.id, move);
+        // El WS puede adelantarse, incluso con la respuesta de la IA.
+        if (next.moveHistory.length > (knownRef.current?.moveHistory.length ?? 0)) apply(next);
         return true;
       } catch (err) {
         setActionError(errorText(err));
@@ -115,6 +120,7 @@ export function useGame(gameId: string) {
       } finally {
         busyRef.current = false;
         setBusy(false);
+        setSent(null);
       }
     },
     [apply],
@@ -126,6 +132,16 @@ export function useGame(gameId: string) {
     try {
       await stopAILoop(gameId);
       setLoopRunning(false);
+    } catch (err) {
+      setActionError(errorText(err));
+    }
+  }, [gameId]);
+
+  /** Se rinde contra la IA; el desenlace RESIGNED llega por el WS. */
+  const resign = useCallback(async () => {
+    setActionError(null);
+    try {
+      await resignGame(gameId);
     } catch (err) {
       setActionError(errorText(err));
     }
@@ -153,5 +169,13 @@ export function useGame(gameId: string) {
     }
   }, [gameId]);
 
-  return { game, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resume, analyse };
+  // La jugada propia se ve al instante; si el árbitro la rechaza, desaparece.
+  const confirmed = game?.moveHistory;
+  const sending = sent !== null && sent.after === confirmed?.length;
+  const moves = useMemo(
+    () => (sending && confirmed && sent ? [...confirmed, sent.san] : confirmed),
+    [sending, confirmed, sent],
+  );
+
+  return { game, moves, sending, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resign, resume, analyse };
 }

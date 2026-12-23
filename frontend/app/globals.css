@@ -702,7 +702,9 @@ select:hover:not(:disabled) {
 
 /* Tablas */
 
+/* relative: sin él, los textos ocultos de la tabla ensanchan la página en móvil. */
 .table-scroll {
+  position: relative;
   overflow-x: auto;
 }
 

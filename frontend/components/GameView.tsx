@@ -22,6 +22,8 @@ const LIVE_LABEL: Record<LiveStatus, string> = {
   offline: "Sin conexión en directo",
 };
 
+type Side = "white" | "black";
+
 const PROMOTIONS = [
   ["q", "Dama"],
   ["r", "Torre"],
@@ -38,19 +40,20 @@ function pauseText(pause: GamePause, model: string): string {
   return `${why} La partida está guardada. ${when}`;
 }
 
-/** Cómo terminó, en una frase. */
-function resultText(game: GameSnapshot, nameOf: (id: string | undefined, human?: string) => string): string {
-  const white = nameOf(game.whiteProviderId, "Blancas");
-  const black = nameOf(game.blackProviderId, "Negras");
-  if (game.isCheckmate) return `Jaque mate. Gana ${game.turn === "b" ? white : black}.`;
+/** Cómo terminó, en una frase. `you` es el color de quien mira, si jugó contra una IA. */
+function resultText(game: GameSnapshot, names: Record<Side, string>, you?: Side): string {
+  const wins = (side: Side) => (side === you ? "Has ganado" : `Gana ${names[side]}`);
+  if (game.isCheckmate) return `Jaque mate. ${wins(game.turn === "b" ? "white" : "black")}.`;
+  const loser = game.outcome?.loser ?? "white";
+  const winner = loser === "white" ? "black" : "white";
+  if (game.status === "RESIGNED") return loser === you ? `Te has rendido. ${wins(winner)}.` : `${wins(winner)} por abandono.`;
   if (game.status === "FORFEIT") {
-    const [winner, loser] = game.outcome?.loser === "white" ? [black, white] : [white, black];
     const proposed = illegalMoves(game.outcome?.rejected);
-    return `Gana ${winner}: ${loser} agotó sus intentos sin dar una jugada válida.${proposed && ` Propuso ${proposed}.`}`;
+    return `${wins(winner)}: ${names[loser]} agotó sus intentos sin dar una jugada válida.${proposed && ` Propuso ${proposed}.`}`;
   }
   if (game.outcome?.kind === "ADJUDICATED") {
-    const { winner, rule } = game.outcome;
-    const result = winner === "draw" ? "Tablas" : `Gana ${winner === "white" ? white : black}`;
+    const { winner: decided = "draw", rule } = game.outcome;
+    const result = decided === "draw" ? "Tablas" : wins(decided);
     return rule === "ADVANTAGE"
       ? `${result} por decisión de Stockfish: mantuvo una ventaja de 10 peones o más.`
       : `${result} por decisión de Stockfish, al llegar al máximo de jugadas.`;
@@ -64,18 +67,21 @@ function resultText(game: GameSnapshot, nameOf: (id: string | undefined, human?:
   return `${STATUS_LABEL[game.status]}.`;
 }
 
-/** Entrada por teclado: alternativa accesible a mover piezas en el tablero. */
-function MoveInput({ busy, onSubmit }: { busy: boolean; onSubmit: (move: string) => Promise<boolean> }) {
+/**
+ * Entrada por teclado: alternativa accesible a mover piezas en el tablero. Sigue
+ * en pantalla en el turno rival para no perder el foco ni mover el panel.
+ */
+function MoveInput({ waiting, onSubmit }: { waiting: boolean; onSubmit: (move: string) => Promise<boolean> }) {
   const [text, setText] = useState("");
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (text.trim() && (await onSubmit(text.trim()))) setText("");
+    if (!waiting && text.trim() && (await onSubmit(text.trim()))) setText("");
   };
   return (
     <form className="move-input" onSubmit={submit}>
       <label htmlFor="jugada">Escribir jugada</label>
       <input id="jugada" value={text} onChange={(e) => setText(e.target.value)} placeholder="Nf3 o g1f3" maxLength={7} autoComplete="off" spellCheck={false} />
-      <button type="submit" disabled={busy || !text.trim()}>Mover</button>
+      <button type="submit" disabled={waiting || !text.trim()}>Mover</button>
     </form>
   );
 }
@@ -85,11 +91,11 @@ function MoveInput({ busy, onSubmit }: { busy: boolean; onSubmit: (move: string)
  * ninguno publica. readOnly desactiva mover piezas.
  */
 export default function GameView({ gameId, readOnly }: { gameId: string; readOnly: boolean }) {
-  const { game, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resume, analyse } = useGame(gameId);
+  const { game, moves, sending, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resign, resume, analyse } = useGame(gameId);
   const liveStatus = useGameLive(gameId, onLiveMessage);
   const { nameOf } = useProviders();
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
-  const moves = game?.moveHistory;
+  const [resigning, setResigning] = useState(false);
   const total = moves?.length ?? 0;
   const { ply, playing, go, togglePlay } = useReplay(total);
   const past = usePastNotes(gameId, ply, total);
@@ -105,7 +111,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
     );
   }
 
-  if (!game || !position) {
+  if (!game || !moves || !position) {
     return (
       <main className="page">
         <p className="muted">Cargando partida…</p>
@@ -115,9 +121,16 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
 
   const over = isOver(game);
   const isAIGame = Boolean(game.whiteProviderId && game.blackProviderId);
+  const versusAI = !isAIGame && Boolean(game.whiteProviderId || game.blackProviderId);
+  const you: Side | undefined = readOnly || !versusAI ? undefined : game.whiteProviderId ? "black" : "white";
+  const human = (side: Side) => (side === you ? "Tú" : versusAI ? "Jugador" : side === "white" ? "Blancas" : "Negras");
+  const names = { white: nameOf(game.whiteProviderId, human("white")), black: nameOf(game.blackProviderId, human("black")) };
   const reviewing = ply < total;
-  const canMove = !readOnly && !over && !loopRunning && !game.pause && !isAIGame && !reviewing;
-  const last = game.moveHistory[ply - 1];
+  const turn = total % 2 ? "b" : "w";
+  const participating = !readOnly && !isAIGame && !over && !game.pause;
+  const canMove = participating && !busy && !loopRunning && !reviewing && (!you || you[0] === turn);
+  const inCharge = isAIGame || !readOnly; // al espectador de una partida ajena no se le ofrece pararla
+  const last = moves[ply - 1];
   const toMove = ply % 2 ? "negras" : "blancas";
 
   const play = (from: string, to: string) => {
@@ -129,23 +142,24 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const analyzed = analysis?.evals.length ?? 0;
   const fullyAnalyzed = analyzed === total + 1;
 
-  const player = (color: "w" | "b", id: string | undefined) => {
-    const onTurn = !over && !game.pause && game.turn === color;
+  const player = (side: Side) => {
+    const color = side === "white" ? "w" : "b";
+    const onTurn = !over && !game.pause && turn === color;
     let activity = "";
-    if (onTurn && loopRunning) {
+    if (onTurn && (loopRunning || (sending && versusAI))) {
       activity = wait
         ? `${wait.reason === "QUOTA" ? "Espera cuota" : "Reintenta la conexión"} hasta las ${formatTime(wait.until)}`
         : "Pensando";
-    } else if (onTurn) activity = "Le toca mover";
+    } else if (onTurn) activity = side === you ? "Tu turno" : "Le toca mover";
     else if (over && fullyAnalyzed && analysis) {
-      const { moves: played, accuracy, blunders } = color === "w" ? analysis.white : analysis.black;
+      const { moves: played, accuracy, blunders } = analysis[side];
       const errors = blunders === 1 ? "1 error grave" : `${blunders || "sin"} errores graves`;
       if (played) activity = `Precisión ${Math.round(accuracy)} %, ${errors}`;
     }
     return (
-      <div className="player" data-turn={onTurn || undefined}>
+      <div key={side} className="player" data-turn={onTurn || undefined}>
         <span className="swatch" data-color={color} aria-hidden="true" />
-        <span className="player-name">{nameOf(id, color === "w" ? "Blancas" : "Negras")}</span>
+        <span className="player-name">{names[side]}</span>
         {(activity || (!over && !game.pause)) && <span className="player-activity">{activity}</span>}
       </div>
     );
@@ -158,7 +172,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   return (
     <main className="page game">
       <h1 className="visually-hidden">
-        {nameOf(game.whiteProviderId, "Blancas")} contra {nameOf(game.blackProviderId, "Negras")}
+        {names.white} contra {names.black}
       </h1>
 
       <div className="game-board">
@@ -167,9 +181,10 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
           lastMove={position.lastMove}
           check={position.check}
           targets={position.targets}
-          onMove={canMove && !busy ? play : undefined}
-          label={`Tablero. ${last ? `Última jugada: ${last}. ` : ""}${over && !reviewing ? resultText(game, nameOf) : `Mueven ${toMove}.`}`}
-          tools={total > 0 && <ReplayControls moves={game.moveHistory} ply={ply} playing={playing} onGo={go} onTogglePlay={togglePlay} />}
+          orientation={you === "black" ? "b" : "w"}
+          onMove={canMove ? play : undefined}
+          label={`Tablero. ${last ? `Última jugada: ${last}. ` : ""}${over && !reviewing ? resultText(game, names, you) : `Mueven ${toMove}.`}`}
+          tools={total > 0 && <ReplayControls moves={moves} ply={ply} playing={playing} onGo={go} onTogglePlay={togglePlay} />}
         />
         {promotion && canMove && (
           <div className="promotion" role="group" aria-label="Elegir pieza de promoción">
@@ -200,19 +215,19 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
         </p>
 
         <div className="players">
-          {player("b", game.blackProviderId)}
-          {player("w", game.whiteProviderId)}
+          {/* Como en el tablero: quien juega abajo, abajo. */}
+          {(you === "black" ? (["white", "black"] as const) : (["black", "white"] as const)).map(player)}
         </div>
 
         <div aria-live="polite">
-          {over && <p className="notice">{resultText(game, nameOf)}</p>}
-          {!over && game.status === "CHECK" && <p className="notice notice-check">Jaque</p>}
+          {over && <p className="notice">{resultText(game, names, you)}</p>}
+          {!over && !sending && game.status === "CHECK" && <p className="notice notice-check">Jaque</p>}
           {game.pause && !over && <p className="notice">{pauseText(game.pause, nameOf(game.pause.providerId))}</p>}
           {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
 
-        {analysis && total > 0 && <Advantage analysis={analysis} moves={game.moveHistory} ply={ply} live={!over} onSelect={go} />}
-        <ScoreSheet moves={game.moveHistory} evals={analysis?.evals} ply={ply} onSelect={go} />
+        {analysis && total > 0 && <Advantage analysis={analysis} moves={moves} ply={ply} live={!over} onSelect={go} />}
+        <ScoreSheet moves={moves} evals={analysis?.evals} ply={ply} onSelect={go} />
 
         {reviewing && past.failed && <p className="muted">No se pudieron cargar los razonamientos.</p>}
         {note && (note.reasoning || attempts > 0) && (
@@ -227,18 +242,26 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
           </figure>
         )}
 
-        {canMove && <MoveInput busy={busy} onSubmit={makeMove} />}
+        {participating && <MoveInput waiting={!canMove} onSubmit={makeMove} />}
 
         <div className="actions">
-          {game.pause && !over && <button type="button" className="primary" onClick={resume}>Reanudar</button>}
-          {(loopRunning || game.pause) && !over && <button type="button" onClick={stop}>Detener partida</button>}
+          {game.pause && !over && inCharge && <button type="button" className="primary" onClick={resume}>Reanudar</button>}
+          {((loopRunning && isAIGame) || game.pause) && !over && inCharge && <button type="button" onClick={stop}>Detener partida</button>}
+          {you && !over && !game.pause && !resigning && <button type="button" onClick={() => setResigning(true)}>Rendirse</button>}
+          {you && !over && !game.pause && resigning && (
+            <>
+              <span>¿Rendirte?</span>
+              <button type="button" onClick={() => { setResigning(false); void resign(); }}>Rendirme</button>
+              <button type="button" autoFocus onClick={() => setResigning(false)}>Seguir jugando</button>
+            </>
+          )}
           {over && <Link className="button primary" href="/">Nueva partida</Link>}
           {over && total > 0 && !fullyAnalyzed && (
             <button type="button" disabled={analyzing} onClick={analyse}>
               {analyzing ? `Analizando ${Math.max(0, analyzed - 1)} de ${total}` : "Analizar con Stockfish"}
             </button>
           )}
-          {!readOnly && <Link href={`/game/${gameId}/watch`}>Vista de espectador</Link>}
+          {!readOnly && !resigning && <Link href={`/game/${gameId}/watch`}>Vista de espectador</Link>}
           {readOnly && !isAIGame && !over && <Link href={`/game/${gameId}`}>Jugar esta partida</Link>}
         </div>
         {total > 0 && <PgnLinks gameId={gameId} />}

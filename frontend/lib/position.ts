@@ -50,6 +50,17 @@ export function describePosition(moves: readonly string[]): PositionInfo {
   return { fen: chess.fen(), lastMove, check, targets, promotions };
 }
 
+/** Jugada en notación SAN a partir de "Nf3" o "g1f3". undefined si no es legal. */
+export function toSan(moves: readonly string[], input: string): string | undefined {
+  const chess = new Chess();
+  for (const san of moves) chess.move(san);
+  try {
+    return chess.move(input).san;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Casilla → coordenadas del tablero: x crece hacia la h, z hacia las blancas. */
 export function squareToXZ(square: string): [number, number] {
   return [square.charCodeAt(0) - 97 - 3.5, 3.5 - (Number(square[1]) - 1)];
