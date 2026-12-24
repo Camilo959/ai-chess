@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js'
+import { publicAIDuel } from '../duels/aiDuel.js'
 import { publicDuel } from '../duels/duel.js'
 import type { GameRecord, GameState, GameStatus } from '../types.js'
 
@@ -94,5 +95,6 @@ export function toState(record: GameRecord, game: Chess): GameState {
     lastNote: record.moveReasonings?.at(-1),
     analysis: record.analysis,
     duel: publicDuel(record),
+    aiDuel: publicAIDuel(record),
   }
 }

@@ -20,6 +20,7 @@ import {
   type ClockId,
   type SeatClaim,
 } from './duel.js'
+import { createQueues } from './queue.js'
 
 /** Lo mínimo de un socket para saber si alguien sigue ahí. */
 export interface PlayerSocket {
@@ -44,8 +45,7 @@ const RETRY_MS = 5_000
 
 /**
  * Partidas entre dos personas, sin IA: sitios, reloj, ausencias, tablas y
- * revancha. Los cambios de una misma partida pasan de uno en uno (`locked`): dos
- * peticiones a la vez leerían la misma versión y una pisaría a la otra.
+ * revancha. Los cambios de una misma partida pasan de uno en uno (`locked`).
  */
 export function createDuels(deps: {
   store: GameStore
@@ -65,18 +65,8 @@ export function createDuels(deps: {
   const noticeMs = deps.noticeMs ?? 5_000
   const clocks = deps.clocks ?? CLOCKS
   const rooms = new Map<string, Room>()
-  const queues = new Map<string, Promise<void>>()
+  const locked = createQueues()
   let closed = false
-
-  function locked<T>(gameId: string, task: () => Promise<T>): Promise<T> {
-    const run = (queues.get(gameId) ?? Promise.resolve()).then(task)
-    const settled = run.then(() => {}, () => {})
-    queues.set(gameId, settled)
-    void settled.then(() => {
-      if (queues.get(gameId) === settled) queues.delete(gameId)
-    })
-    return run
-  }
 
   // --- presencia y temporizadores ---------------------------------------------
 

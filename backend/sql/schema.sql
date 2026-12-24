@@ -63,6 +63,17 @@ alter table daily_games enable row level security;
 -- Etapa 16: partidas entre dos personas (sitios, reloj, tablas y revancha).
 alter table games add column if not exists duel jsonb;
 
+-- Etapa 17: la IA de una persona contra la de otra (modelo, estrategia y cuota de cada lado).
+alter table games add column if not exists ai_duel jsonb;
+
+-- Apodo público de cada persona. Dos no pueden tener el mismo, sin mirar mayúsculas.
+create table if not exists players (
+  user_id uuid primary key,
+  alias text not null
+);
+create unique index if not exists players_alias_idx on players (lower(alias));
+alter table players enable row level security;
+
 create index if not exists games_created_at_idx on games (created_at desc);
 create index if not exists games_status_idx on games (status);
 create index if not exists games_white_provider_idx on games (white_provider_id);

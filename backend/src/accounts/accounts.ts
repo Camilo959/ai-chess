@@ -15,8 +15,13 @@ export interface User {
   admin: boolean
 }
 
+/** De 3 a 20 letras o números, con separadores sueltos en medio. */
+const ALIAS = /^[\p{L}\p{N}](?:[\p{L}\p{N}]|[ _.-](?=[\p{L}\p{N}])){2,19}$/u
+
 /** Lo que ve cada persona de su cuenta. Las claves guardadas nunca se devuelven. */
 export interface Profile extends User {
+  /** Nombre público en las partidas entre las IAs de dos personas. Ausente hasta que lo elige. */
+  alias?: string
   /** Partidas de hoy con la cuota del servidor. Ausente si no tiene límite. */
   daily?: { limit: number; used: number; resetsAt: string }
   /** `savedAt`: cuándo guardó su clave de ese servicio. */
@@ -94,9 +99,10 @@ export function createAccounts(deps: {
   }
 
   async function profile(user: User): Promise<Profile> {
-    const [keys, used] = await Promise.all([keysOf(user.id), store.gamesOn(user.id, today())])
+    const [keys, used, alias] = await Promise.all([keysOf(user.id), store.gamesOn(user.id, today()), store.alias(user.id)])
     return {
       ...user,
+      alias,
       daily: user.admin ? undefined : { limit: dailyGames, used, resetsAt: tomorrow() },
       services: Object.entries(services).map(([id, { name, keysUrl }]) => ({ id, name, keysUrl, savedAt: keys.get(id)?.savedAt })),
       canSaveKeys: Boolean(secrets),
@@ -140,23 +146,54 @@ export function createAccounts(deps: {
     return profile(user)
   }
 
+  /** NFKC: dos apodos que se ven igual no deben diferir solo en cómo se escriben por dentro. */
+  async function saveAlias(user: User, text: string): Promise<Profile> {
+    const alias = text.normalize('NFKC').trim()
+    if (!ALIAS.test(alias)) {
+      throw new ApiFailure(400, 'ALIAS_INVALID', 'Use 3 to 20 letters or digits, with single spaces, dots, hyphens or underscores between them.')
+    }
+    if (!(await store.saveAlias(user.id, alias))) throw new ApiFailure(409, 'ALIAS_TAKEN', `The alias "${alias}" is already taken.`)
+    return profile(user)
+  }
+
+  /** Sus claves, y si juega sin límite: por tenerlas todas o por ser el administrador. */
+  async function means(userId: string, needed: (string | undefined)[]) {
+    const keys = new Map([...(await keysOf(userId))].map(([service, { key }]) => [service, key]))
+    const hasAll = needed.every((service) => service && keys.has(service))
+    return { keys, unlimited: hasAll || isAdmin(await loginOf(userId)) }
+  }
+
+  /** Si podría empezar ahora una partida con este servicio. No la cuenta. */
+  async function canPlay(userId: string, service: string | undefined): Promise<boolean> {
+    return (await means(userId, [service])).unlimited || (await store.gamesOn(userId, today())) < dailyGames
+  }
+
   /**
    * Claves para una partida que usa estos servicios. Si a su dueño le falta alguna,
    * la partida cuenta en su límite diario, una sola vez aunque se pause y se reanude.
    */
-  async function access(game: GameRecord, needed: (string | undefined)[]): Promise<Access> {
+  async function access(game: Pick<GameRecord, 'ownerId' | 'serverQuota'>, needed: (string | undefined)[]): Promise<Access> {
     const { ownerId } = game
     if (!ownerId) return { ok: true, keys: new Map() } // torneos: siempre con las del servidor
-    const keys = new Map([...(await keysOf(ownerId))].map(([service, { key }]) => [service, key]))
-    const hasAll = needed.every((service) => service && keys.has(service))
-    if (hasAll || game.serverQuota || isAdmin(await loginOf(ownerId))) return { ok: true, keys }
+    const { keys, unlimited } = await means(ownerId, needed)
+    if (unlimited || game.serverQuota) return { ok: true, keys }
 
     const day = today()
     if (!(await store.claimGame(ownerId, day, dailyGames))) return { ok: false, retryAt: tomorrow() }
     return { ok: true, keys, undo: () => store.returnGame(ownerId, day) }
   }
 
-  return { identify, profile, saveKey, deleteKey, access }
+  return {
+    identify,
+    profile,
+    saveKey,
+    deleteKey,
+    saveAlias,
+    aliasOf: (userId: string) => store.alias(userId),
+    aliases: (userIds: string[]) => store.aliases(userIds),
+    canPlay,
+    access,
+  }
 }
 
 export type Accounts = ReturnType<typeof createAccounts>

@@ -8,9 +8,10 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { Chess } from 'chess.js'
 import { PostgresAccountStore } from '../src/accounts/accountStore.js'
+import { cleanStrategy } from '../src/duels/aiDuel.js'
 import { createDuels } from '../src/duels/duels.js'
 import { analyse } from '../src/engine/analysis.js'
-import { applyMoveToGame, clearGamePause, setGamePause } from '../src/services/gameService.js'
+import { applyMoveToGame, clearGamePause, setGameOutcome, setGamePause } from '../src/services/gameService.js'
 import { NullPublisher } from '../src/realtime/gameHub.js'
 import { PostgresGameStore } from '../src/services/postgresGameStore.js'
 import type { Tournament } from '../src/types.js'
@@ -32,6 +33,7 @@ const created: string[] = []
 const tournaments: string[] = []
 const accounts = new PostgresAccountStore(store.sql)
 const user = randomUUID()
+const rivalUser = randomUUID()
 
 try {
   // 1) create + jugadas
@@ -166,9 +168,34 @@ try {
   ok(agreed?.winner === 'draw' && agreed.outcome?.kind === 'AGREED', 'tablas de acuerdo persistidas')
   duels.close()
 
-  // 7) la API pública de Supabase (roles anon y authenticated) no ve ninguna tabla
+  // 7) la IA de una persona contra la de otra: apodos, sitios, resultados y clasificación aparte
+  const nick = `Prueba ${user.slice(0, 8)}`
+  ok((await accounts.saveAlias(user, 'Provisional 1')) && (await accounts.saveAlias(user, nick)), 'apodo guardado y cambiado')
+  ok(!(await accounts.saveAlias(rivalUser, nick.toUpperCase())), 'un apodo no se repite, sin mirar mayúsculas')
+  ok((await accounts.alias(user)) === nick && (await accounts.alias(rivalUser)) === undefined, 'apodo por persona')
+  ok((await accounts.aliases([user, rivalUser])).size === 1 && (await accounts.aliases([])).size === 0, 'apodos de varias personas')
+  const modelsBefore = await store.stats()
+  const g5 = await store.create()
+  created.push(g5.id)
+  const seat = (userId: string, alias: string) => ({ userId, alias, providerId: 'gemini', strategy: cleanStrategy('Ataca  al\nrey') })
+  g5.aiDuel = { white: seat(user, nick), invite: 'huella' }
+  await store.save(g5)
+  const inHistory = async (options = {}) => (await store.list({ limit: 100, ...options })).games.find((g) => g.id === g5.id)
+  ok(!(await inHistory()), 'una invitación entre IAs sin aceptar no sale en el historial')
+  g5.aiDuel = { white: seat(user, nick), black: { ...seat(rivalUser, 'Rival'), serverQuota: true }, startedAt: new Date().toISOString() }
+  Object.assign(g5, { whiteProviderId: 'gemini', blackProviderId: 'gemini', aiMode: 'guided' })
+  await store.save(g5)
+  await setGamePause(store, g5.id, { reason: 'QUOTA', side: 'black', at: new Date().toISOString() })
+  ok(isDeepStrictEqual((await inHistory({ aiDuels: true, status: 'PAUSED' }))?.players, { white: nick, black: 'Rival' }), 'en pausa, sale con sus apodos')
+  ok(isDeepStrictEqual((await store.get(g5.id))?.aiDuel, g5.aiDuel), 'sitios, estrategias y cuota persistidos')
+  await setGameOutcome(store, g5.id, { kind: 'RESIGNED', loser: 'white', reason: 'resigned', at: new Date().toISOString() })
+  const results = (await store.aiDuelResults()).find((r) => r.white === user && r.black === rivalUser)
+  ok(results?.blackWins === 1 && results.whiteWins === 0 && results.draws === 0, `resultado entre personas: ${results?.blackWins}`)
+  ok(JSON.stringify(await store.stats()) === JSON.stringify(modelsBefore), 'no toca las estadísticas de los modelos')
+
+  // 8) la API pública de Supabase (roles anon y authenticated) no ve ninguna tabla
   for (const role of ['anon', 'authenticated']) {
-    for (const table of ['games', 'tournaments', 'user_keys', 'daily_games']) {
+    for (const table of ['games', 'tournaments', 'user_keys', 'daily_games', 'players']) {
       const rows = await store.sql.begin(async (tx) => {
         await tx.unsafe(`set local role ${role}`)
         return tx.unsafe(`select 1 from ${table} limit 1`)
@@ -184,6 +211,7 @@ try {
   for (const id of tournaments) await store.sql`delete from tournaments where id = ${id}`
   await store.sql`delete from user_keys where user_id = ${user}`
   await store.sql`delete from daily_games where user_id = ${user}`
+  await store.sql`delete from players where user_id in ${store.sql([user, rivalUser])}`
   console.log('🧹 Partidas de prueba eliminadas.')
   await store.close()
 }

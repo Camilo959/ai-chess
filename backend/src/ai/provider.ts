@@ -14,6 +14,8 @@ export interface ChessAIMoveInput {
    * 'unguided': no la recibe; `legalMoves` solo se usa para validar.
    */
   mode?: AIMode
+  /** Consejo de una persona sobre cómo jugar. Es texto ajeno: no manda sobre las reglas. */
+  strategy?: string
   /** Clave de API de quien juega. Sin ella, la del servidor. */
   apiKey?: string
   /**

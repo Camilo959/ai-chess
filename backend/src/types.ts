@@ -59,6 +59,8 @@ export interface GamePause {
   reason: 'QUOTA' | 'PROVIDER' | 'RESTART' | 'TIME' | 'MANUAL' | 'LIMIT'
   /** Modelo que falló y con qué error, en QUOTA y PROVIDER. */
   providerId?: string
+  /** Bando que no puede seguir, en QUOTA, PROVIDER y LIMIT. */
+  side?: Side
   code?: AIErrorCode
   at: string
   /** Cuándo se podría reanudar, si el proveedor lo indicó. */
@@ -80,8 +82,9 @@ export interface AIWait {
  * - TIMEOUT: a una persona se le acabó el reloj. Tablas si al rival solo le quedaba el rey.
  * - ABANDONED: una persona se desconectó y no volvió a tiempo.
  * - AGREED: tablas de acuerdo entre dos personas.
- * - ABORTED: tope de jugadas sin Stockfish, stop manual, torneo cancelado o partida
- *   entre personas que se cortó antes de que movieran las dos.
+ * - ABORTED: tope de jugadas sin Stockfish, stop manual, torneo cancelado, partida
+ *   entre personas que se cortó antes de que movieran las dos o partida entre las IAs
+ *   de dos personas que pasó demasiados días parada.
  */
 export interface GameOutcome {
   kind: 'FORFEIT' | 'ABORTED' | 'ADJUDICATED' | 'RESIGNED' | 'TIMEOUT' | 'ABANDONED' | 'AGREED'
@@ -178,6 +181,41 @@ export interface DuelState {
   rematchId?: string
 }
 
+/** Lo que eligió una persona para que su IA juegue por ella. */
+export interface AIDuelSeat {
+  userId: string
+  /** Su apodo cuando entró en la partida. */
+  alias: string
+  providerId: string
+  /** La escribe una persona: para el modelo es un consejo, nunca una orden. */
+  strategy: string
+  /** Ya contó en el límite diario de esta persona. */
+  serverQuota?: boolean
+}
+
+/** La IA de una persona contra la de otra. Nunca sale tal cual por la API. */
+export interface AIDuel {
+  white?: AIDuelSeat
+  black?: AIDuelSeat
+  /** Huella de la invitación. Ausente una vez usada. */
+  invite?: string
+  /** Cuándo entró el rival. */
+  startedAt?: string
+}
+
+/** Lo que se ve de cada lado. La estrategia, solo al terminar. */
+export type AIDuelPlayer = Pick<AIDuelSeat, 'alias' | 'providerId'> & { strategy?: string }
+
+/** Lo que se ve de una partida entre las IAs de dos personas. */
+export interface AIDuelState {
+  /** Ya están las dos personas. */
+  ready: boolean
+  /** Color libre mientras falta el rival. */
+  openSide?: Side
+  white?: AIDuelPlayer
+  black?: AIDuelPlayer
+}
+
 /** Vista completa del estado de una partida. La devuelven los tres endpoints. */
 export interface GameState {
   id: string
@@ -209,6 +247,8 @@ export interface GameState {
   analysis?: GameAnalysis
   /** Presente solo en las partidas entre dos personas. */
   duel?: DuelState
+  /** Presente solo en las partidas entre las IAs de dos personas. */
+  aiDuel?: AIDuelState
   /** Los dos siguientes los añaden las rutas y el orquestador: el árbitro no los conoce. */
   aiLoopRunning?: boolean
   aiWait?: AIWait
@@ -261,6 +301,8 @@ export interface GameRecord {
   /** Torneo al que pertenece: es él quien la empieza, la pausa y la reanuda. */
   tournamentId?: string
   duel?: Duel
+  /** Con él, la partida no tiene `ownerId`: cada bando es de una persona. */
+  aiDuel?: AIDuel
   /** Partida IA en pausa, a la espera de reanudarse. */
   pause?: GamePause
   /** Último estado conocido; lo fija gameService al persistir. */
@@ -287,6 +329,8 @@ export interface GameSummary {
   aiMode?: AIMode
   pause?: GamePause
   outcome?: GameOutcome
+  /** Apodos de quienes la juegan con su IA. */
+  players?: Record<Side, string>
 }
 
 export interface ListGamesOptions {
@@ -298,6 +342,8 @@ export interface ListGamesOptions {
   tournamentId?: string
   /** Solo partidas entre dos personas. */
   duels?: boolean
+  /** Solo partidas entre las IAs de dos personas. */
+  aiDuels?: boolean
 }
 
 export interface ListGamesResult {
@@ -351,7 +397,7 @@ export interface StatsOptions {
   mode?: AIMode
 }
 
-/** Todo sobre partidas entre IAs, salvo versusHumans. */
+/** Todo sobre partidas entre IAs, salvo versusHumans. Sin las que llevan la estrategia de una persona. */
 export interface GameStats {
   byProvider: ProviderStats[]
   headToHead: HeadToHeadStats[]
@@ -370,6 +416,17 @@ export interface Rating {
   /** El ELO real está en elo ± margin con un 95 % de confianza. */
   margin: number
   games: number
+}
+
+/** Una persona en la clasificación de partidas entre las IAs de dos personas. */
+export interface PlayerRating {
+  alias: string
+  elo: number
+  margin: number
+  games: number
+  wins: number
+  draws: number
+  losses: number
 }
 
 export type TournamentStatus = 'RUNNING' | 'PAUSED' | 'FINISHED' | 'CANCELLED'

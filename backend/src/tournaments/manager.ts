@@ -3,9 +3,8 @@ import type { Orchestrator } from '../ai/orchestrator.js'
 import type { ChessAIProvider } from '../ai/provider.js'
 import type { GameStore } from '../services/gameStore.js'
 import type { AIMode, GameSummary, Tournament, TournamentPairing, TournamentView } from '../types.js'
-import { nextStep, roundRobin, standings, type RetryDelays } from './schedule.js'
+import { DEFAULT_DELAYS, nextStep, roundRobin, standings, type RetryDelays } from './schedule.js'
 
-const DEFAULT_DELAYS: RetryDelays = { quotaMs: 60 * 60_000, providerMs: 15 * 60_000, minMs: 60_000 }
 /** Tope de setTimeout: con más, Node dispara al momento. */
 const MAX_TIMER_MS = 2 ** 31 - 1
 

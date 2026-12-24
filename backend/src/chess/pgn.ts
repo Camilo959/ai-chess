@@ -1,4 +1,4 @@
-import type { DuelClock, GameRecord, PositionEval } from '../types.js'
+import type { DuelClock, GameRecord, PositionEval, Side } from '../types.js'
 import { replayGame } from './gameState.js'
 
 const RESULT = { white: '1-0', black: '0-1', draw: '1/2-1/2' } as const
@@ -37,6 +37,11 @@ function evalTag(e: PositionEval | undefined): string {
  * IA como comentarios.
  */
 export function exportPgn(record: GameRecord, nameOf: (providerId: string | undefined) => string): string {
+  /** "Ana (Gemini)" si la IA juega por una persona. */
+  const player = (side: Side, providerId: string | undefined) => {
+    const alias = record.aiDuel?.[side]?.alias
+    return alias ? `${alias} (${nameOf(providerId)})` : nameOf(providerId)
+  }
   const notes = new Map(record.moveReasonings?.map((note) => [note.ply, note]))
 
   // Los comentarios se asocian a la posición, así que se añaden al ir jugando.
@@ -51,8 +56,8 @@ export function exportPgn(record: GameRecord, nameOf: (providerId: string | unde
   const headers = {
     Event: record.aiMode ? `AI Chess, ${MODE[record.aiMode]}` : 'AI Chess',
     Date: date.replaceAll('-', '.'),
-    White: nameOf(record.whiteProviderId),
-    Black: nameOf(record.blackProviderId),
+    White: player('white', record.whiteProviderId),
+    Black: player('black', record.blackProviderId),
     Result: record.winner ? RESULT[record.winner] : '*',
     UTCDate: date.replaceAll('-', '.'),
     UTCTime: time,

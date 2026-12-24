@@ -1,4 +1,4 @@
-import type { Access, Accounts } from '../accounts/accounts.js'
+import type { Accounts } from '../accounts/accounts.js'
 import { AIProviderError, type ChessAIProvider, type ChessAIMoveInput } from './provider.js'
 import {
   applyMoveToGame,
@@ -13,7 +13,7 @@ import { IllegalMoveError, replayGame, toState } from '../chess/gameState.js'
 import { adjudicate } from '../engine/analysis.js'
 import type { Analyst } from '../engine/analyst.js'
 import type { GameStore } from '../services/gameStore.js'
-import type { AIMode, AIMoveNote, AIWait, GameAnalysis, GameOutcome, GamePause, GameRecord, GameState, RejectedAttempt, TokenUsage } from '../types.js'
+import type { AIMode, AIMoveNote, AIWait, GameAnalysis, GameOutcome, GamePause, GameRecord, GameState, RejectedAttempt, Side, TokenUsage } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 
 /** Salvaguardas y ritmo del loop. Los defaults son de producto: observable. */
@@ -84,7 +84,8 @@ export interface StartLoopInput {
 
 export type StartLoopResult =
   | { ok: true }
-  | { ok: false; status: number; code: string; message: string; retryAt?: string }
+  /** `side`: a quién no le quedan partidas, en DAILY_LIMIT. */
+  | { ok: false; status: number; code: string; message: string; retryAt?: string; side?: Side }
 
 interface Logger {
   info: (msg: string) => void
@@ -96,9 +97,15 @@ type StoppedBy = 'manual' | 'shutdown' | 'hold' | 'resign'
 
 interface Player {
   provider: ChessAIProvider
-  /** Clave del dueño de la partida; sin ella se usa la del servidor. */
+  /** Clave de quien lleva este bando; sin ella se usa la del servidor. */
   apiKey?: string
+  strategy?: string
 }
+
+/** Con qué claves juega cada bando. */
+type GameAccess =
+  | { ok: true; keys: Record<Side, ReadonlyMap<string, string>>; undo?: () => Promise<void> }
+  | { ok: false; retryAt: string; side?: Side }
 
 interface RunningLoop {
   abort: AbortController
@@ -158,7 +165,7 @@ export function createOrchestrator(deps: {
       }
     }
     // Con jugadas y sin IA, la están jugando a mano: quien llegue no se la puede quedar.
-    const taken = record.duel || record.whiteProviderId || record.blackProviderId || (input.ownerId && record.moves.length > 0)
+    const taken = record.duel || record.aiDuel || record.whiteProviderId || record.blackProviderId || (input.ownerId && record.moves.length > 0)
     if (!running.has(gameId) && !isOver(record) && taken) {
       return { ok: false, status: 409, code: 'GAME_ALREADY_STARTED', message: `Game "${gameId}" already has its players.` }
     }
@@ -167,6 +174,14 @@ export function createOrchestrator(deps: {
     record.blackProviderId = input.blackProviderId
     record.aiMode = input.mode ?? 'guided'
     return launch(record, () => store.save(record))
+  }
+
+  /** Guarda y empieza una partida que ya trae sus modelos puestos. Si no puede, no la guarda. */
+  function startPrepared(record: GameRecord): Promise<StartLoopResult> {
+    return launch(record, async () => {
+      await store.save(record)
+      await publishCurrent(record.id)
+    })
   }
 
   /** Reanuda una partida en pausa con los mismos modelos y modo. */
@@ -191,10 +206,14 @@ export function createOrchestrator(deps: {
     return setGamePause(store, gameId, { reason: 'LIMIT', at: new Date().toISOString(), retryAt: result.retryAt })
   }
 
-  /** Se rinde la persona que juega contra una IA. false si no es una partida así o ya terminó. */
-  async function resign(gameId: string): Promise<boolean> {
+  /**
+   * Se rinde una persona: la que juega contra una IA o, con `side`, la que lleva la IA de
+   * ese bando. false si no es una partida así o ya terminó.
+   */
+  async function resign(gameId: string, side?: Side): Promise<boolean> {
     const record = await store.get(gameId)
-    if (!record || !humanSide(record) || isOver(record)) return false
+    const loser = side ?? (record && humanSide(record))
+    if (!record || !loser || isOver(record)) return false
     const loop = running.get(gameId)
     if (loop) {
       cut(gameId, 'resign')
@@ -203,8 +222,47 @@ export function createOrchestrator(deps: {
       const after = await store.get(gameId)
       if (!after || isOver(after)) return false
     }
-    await finishWith(gameId, { kind: 'RESIGNED', loser: humanSide(record), reason: 'resigned' })
+    await finishWith(gameId, { kind: 'RESIGNED', loser, reason: 'resigned' })
     return true
+  }
+
+  /** Claves y cuota: las del dueño de la partida o, si cada bando es de una persona, las de cada una en su lado. */
+  async function accessOf(record: GameRecord, white: ChessAIProvider | undefined, black: ChessAIProvider | undefined): Promise<GameAccess> {
+    const none = new Map<string, string>()
+    if (!accounts) return { ok: true, keys: { white: none, black: none } }
+    const { aiDuel } = record
+    if (!aiDuel) {
+      const services = [white, black].flatMap((provider) => (provider ? [provider.service] : []))
+      const access = await accounts.access(record, services)
+      if (!access.ok) return access
+      if (access.undo) record.serverQuota = true
+      return { ok: true, keys: { white: access.keys, black: access.keys }, undo: access.undo }
+    }
+
+    const keys: Record<Side, ReadonlyMap<string, string>> = { white: none, black: none }
+    const claimed: (() => Promise<void>)[] = []
+    const undo = async () => {
+      await Promise.all(claimed.map((back) => back()))
+    }
+    try {
+      for (const [side, provider] of [['white', white], ['black', black]] as const) {
+        const seat = aiDuel[side]!
+        const access = await accounts.access({ ownerId: seat.userId, serverQuota: seat.serverQuota }, [provider?.service])
+        if (!access.ok) {
+          await undo()
+          return { ...access, side }
+        }
+        keys[side] = access.keys
+        if (access.undo) {
+          seat.serverQuota = true
+          claimed.push(access.undo)
+        }
+      }
+    } catch (err) {
+      await undo().catch(() => {})
+      throw err
+    }
+    return { ok: true, keys, undo: claimed.length ? undo : undefined }
   }
 
   /** Comprobaciones y arranque comunes a start, resume y reply. `persist` guarda los cambios hechos en `record`. */
@@ -249,19 +307,16 @@ export function createOrchestrator(deps: {
     const loop: RunningLoop = { abort: new AbortController(), startedAt: Date.now(), vsHuman }
     running.set(gameId, loop)
 
-    let access: Access = { ok: true, keys: new Map() }
+    let access: GameAccess | undefined
     try {
-      const services = [white, black].flatMap((provider) => (provider ? [provider.service] : []))
-      if (accounts) access = await accounts.access(record, services)
+      access = await accessOf(record, white, black)
       if (access.ok) {
-        const counted = Boolean(access.undo)
-        if (counted) record.serverQuota = true
         if (persist) await persist()
-        else if (counted) await store.save(record)
+        else if (access.undo) await store.save(record)
       }
     } catch (err) {
       running.delete(gameId)
-      if (access.ok) await access.undo?.().catch(() => {})
+      if (access?.ok) await access.undo?.().catch(() => {})
       throw err
     }
     if (!access.ok) {
@@ -272,6 +327,7 @@ export function createOrchestrator(deps: {
         code: 'DAILY_LIMIT',
         message: `No games left today with the server's quota. Save your own API keys or come back at ${access.retryAt}.`,
         retryAt: access.retryAt,
+        side: access.side,
       }
     }
     if (!aiToMove(record, record.moves.length)) {
@@ -282,11 +338,15 @@ export function createOrchestrator(deps: {
     log.info(`[ai-loop] start game=${gameId} white=${white?.id ?? 'human'} black=${black?.id ?? 'human'}`)
 
     const { keys } = access
-    const player = (provider: ChessAIProvider | undefined): Player | undefined =>
-      provider && { provider, apiKey: provider.service && keys.get(provider.service) }
+    const player = (side: Side, provider: ChessAIProvider | undefined): Player | undefined =>
+      provider && {
+        provider,
+        apiKey: provider.service && keys[side].get(provider.service),
+        strategy: record.aiDuel?.[side]?.strategy,
+      }
 
     // Fire-and-forget: el loop nunca lanza hacia afuera.
-    loop.done = runLoop(gameId, player(white), player(black), loop).catch((err) => {
+    loop.done = runLoop(gameId, player('white', white), player('black', black), loop).catch((err) => {
       log.error(`[ai-loop] unexpected error game=${gameId}: ${err instanceof Error ? err.stack : String(err)}`)
     })
 
@@ -320,10 +380,10 @@ export function createOrchestrator(deps: {
   }
 
   /** Da por terminada (ABORTED) una partida en pausa. true si lo estaba. */
-  async function abandonPaused(gameId: string): Promise<boolean> {
+  async function abandonPaused(gameId: string, reason = 'stopped manually'): Promise<boolean> {
     const record = await store.get(gameId)
     if (!record?.pause || running.has(gameId)) return false
-    await finishWith(gameId, { kind: 'ABORTED', reason: 'stopped manually' })
+    await finishWith(gameId, { kind: 'ABORTED', reason })
     return true
   }
 
@@ -388,6 +448,7 @@ export function createOrchestrator(deps: {
           legalMoves: view.game.moves(),
           color,
           mode: view.record.aiMode ?? 'guided',
+          strategy: player.strategy,
           apiKey: player.apiKey,
         }
         const asked = await askWithRetries(gameId, player.provider, input, loop.abort.signal)
@@ -532,7 +593,7 @@ export function createOrchestrator(deps: {
         }
 
         const waitMs = err.code === 'RATE_LIMITED' ? quotaWait(err, quotaWaits++) : serviceWait(err, serviceFailures++)
-        if (waitMs === undefined) return pauseFor(provider, err)
+        if (waitMs === undefined) return pauseFor(provider, input.color, err)
         log.info(`[ai-loop] game=${gameId} ${provider.id} ${err.code}: retrying in ${waitMs}ms`)
         await waitFor(gameId, provider.id, err, waitMs, signal)
       }
@@ -573,7 +634,7 @@ export function createOrchestrator(deps: {
     return options.retryBaseMs * 4 ** failuresSoFar
   }
 
-  function pauseFor(provider: ChessAIProvider, err: AIProviderError): Asked {
+  function pauseFor(provider: ChessAIProvider, side: Side, err: AIProviderError): Asked {
     const { retryAfterMs } = err.details
     return {
       kind: 'pause',
@@ -581,6 +642,7 @@ export function createOrchestrator(deps: {
       pause: {
         reason: err.code === 'RATE_LIMITED' ? 'QUOTA' : 'PROVIDER',
         providerId: provider.id,
+        side,
         code: err.code,
         at: new Date().toISOString(),
         retryAt: retryAfterMs === undefined ? undefined : new Date(Date.now() + retryAfterMs).toISOString(),
@@ -621,7 +683,7 @@ export function createOrchestrator(deps: {
     }
   }
 
-  return { start, resume, reply, resign, stop, hold, finished, abandonPaused, analyseInBackground, stopAll, recoverOrphans, isRunning, waitOf, options }
+  return { start, startPrepared, resume, reply, resign, stop, hold, finished, abandonPaused, analyseInBackground, stopAll, recoverOrphans, isRunning, waitOf, options }
 }
 
 export type Orchestrator = ReturnType<typeof createOrchestrator>
