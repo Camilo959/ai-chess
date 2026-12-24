@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import GamesTable from "@/components/GamesTable";
+import Loading from "@/components/Loading";
 import { listGames, type GameStatus, type GameSummary } from "@/lib/api";
 import { STATUS_LABEL } from "@/lib/labels";
 import { useProviders } from "@/lib/useProviders";
@@ -64,7 +65,7 @@ export default function GamesHistoryPage() {
       </div>
 
       {error && <p className="error" role="alert">{error}</p>}
-      {!page && !error && <p className="muted">Cargando partidas…</p>}
+      {!page && !error && <Loading>Cargando partidas…</Loading>}
       {page && page.games.length === 0 && (
         <p className="muted">
           {filtered ? "Ninguna partida coincide con estos filtros." : "Aún no hay partidas. Empieza una desde la portada."}

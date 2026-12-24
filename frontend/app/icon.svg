@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>.edge{display:none}@media (prefers-color-scheme:dark){.edge{display:inline}}</style>
+  <defs>
+    <path id="pawn" d="M32 9a10.5 10.5 0 0 1 5 19.7V29h6v5h-5.5q.5 9 8.5 14h4v8H14v-8h4q8-5 8.5-14H21v-5h6v-.3A10.5 10.5 0 0 1 32 9z"/>
+    <clipPath id="left"><path d="M0 0h32v64H0z"/></clipPath>
+    <clipPath id="right"><path d="M32 0h32v64H32z"/></clipPath>
+  </defs>
+  <path fill="#16191a" d="M0 0h32v64H0z"/>
+  <path fill="#dcbd8c" d="M32 0h32v64H32z"/>
+  <use href="#pawn" fill="#dcbd8c" clip-path="url(#left)"/>
+  <use href="#pawn" fill="#16191a" clip-path="url(#right)"/>
+  <!-- Sobre una pestaña oscura, la mitad negra necesita un borde. -->
+  <path class="edge" fill="none" stroke="#7d8483" stroke-width="3" d="M32 1.5H1.5v61H32"/>
+</svg>

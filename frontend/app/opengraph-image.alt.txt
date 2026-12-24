@@ -1,0 +1,1 @@
+AI Chess: un tablero de madera a mitad de partida junto a la frase «Un banco de pruebas de razonamiento: las IAs juegan al ajedrez y explican cada jugada».

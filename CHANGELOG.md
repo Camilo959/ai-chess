@@ -7,6 +7,18 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 15] — 2026-12-23
+
+### Añadido
+
+- **Icono propio**: un peón, mitad de cada bando, en la pestaña, en la barra y al guardar
+  la web en el móvil.
+- **Icono de carga** con el mismo dibujo. Solo aparece si la espera pasa de 0,3 s, y no se
+  mueve con "reducir movimiento" activado. También mientras se prepara el tablero 3D.
+- **Imagen y textos para compartir** un enlace. `NEXT_PUBLIC_SITE_URL` indica la
+  dirección pública.
+- **README en la raíz**, en inglés y en español, con banner, capturas y un diagrama.
+
 ## [Mejoras de detalle] — 2026-12-23
 
 ### Cambiado

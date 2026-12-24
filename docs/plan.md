@@ -16,15 +16,14 @@ cosa y hace otra.
 | 12. Humano vs IA | Elegir color y rival, rendirse, estadísticas aparte | Hecha |
 | 13. Torneos y ELO | Liga que continúa sola cuando vuelve la cuota | Hecha |
 | 14. Login y API keys propias | GitHub; límite diario; claves cifradas; cada partida es de quien la crea | Hecha |
-| 15. Identidad | Nombre, icono, icono de carga, imagen para compartir, banner y README en la raíz | Siguiente |
-| 16. Persona contra persona | Enlace de invitación, un dueño por color, abandono | Pendiente |
+| 15. Identidad | Nombre, icono, icono de carga, imagen para compartir, banner y README en la raíz | Hecha |
+| 16. Persona contra persona | Enlace de invitación, un dueño por color, abandono | Siguiente |
 | 17. Tu IA contra la de otra persona | Modelo y estrategia por persona, cada clave solo en su lado, clasificación aparte | Pendiente |
 | 18. Preparar la publicación | Privacidad, condiciones, uso de claves y borrado de cuenta | Pendiente |
 | 19. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Más adelante: por ahora, solo en local |
 
 ## Por decidir
 
-- **Etapa 15:** el nombre. "AI Chess" vale, pero es muy genérico.
 - **Etapa 16:** reloj o sin él; qué pasa si alguien se va; si la persona invitada
   necesita cuenta.
 - **Etapa 17:** largo máximo de la estrategia y si el rival la ve antes, al final o
@@ -39,6 +38,8 @@ cosa y hace otra.
 
 - **Etapa 19:** añadir el dominio definitivo en la app de GitHub y en Supabase
   (pasos 1 y 3 de [login.md](login.md)).
+- **Etapa 19:** poner el dominio en `NEXT_PUBLIC_SITE_URL` al compilar la web. Sin él, la
+  imagen para compartir apunta a `localhost` y no se ve.
 - **Etapa 19:** los torneos solo avanzan con el backend encendido. Un plan que lo
   duerma sin visitas (el gratuito de Render, por ejemplo) los detendría.
 - **Etapa 19:** el paquete `stockfish` ocupa 196 MB instalado, aunque solo se usan

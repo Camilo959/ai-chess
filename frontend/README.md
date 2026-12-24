@@ -25,6 +25,7 @@ Usa el puerto **3001** porque el 3000 lo ocupa el backend.
 | Variable              | Default                 | Para qué                                                    |
 | --------------------- | ----------------------- | ----------------------------------------------------------- |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:3000` | URL del backend, para REST y WebSocket (http→ws, https→wss) |
+| `NEXT_PUBLIC_SITE_URL` | `http://localhost:3001` | Dirección pública de la web, para la imagen al compartir |
 | `NEXT_PUBLIC_SUPABASE_URL` | — | Proyecto de Supabase, para entrar con GitHub |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | — | Su clave pública |
 
@@ -132,6 +133,8 @@ frontend/
 │   ├── tournaments/[id]/page.tsx # un torneo
 │   ├── stats/page.tsx          # estadísticas
 │   ├── account/page.tsx        # cuenta y claves propias
+│   ├── icon.svg, favicon.ico, apple-icon.png # icono
+│   ├── opengraph-image.png     # imagen para compartir
 │   └── globals.css             # estilos
 ├── components/
 │   ├── GameView.tsx            # partida: jugador y espectador
@@ -142,6 +145,8 @@ frontend/
 │   ├── GamesTable.tsx          # tabla de partidas
 │   ├── CrossTable.tsx          # tabla cruzada de un torneo
 │   ├── Nav.tsx                 # navegación
+│   ├── Mark.tsx                # el icono
+│   ├── Loading.tsx             # espera, con el icono en movimiento
 │   └── board/                  # tablero: selector de vista, 3D y 2D
 └── lib/
     ├── account.tsx             # quién tiene la sesión y su perfil

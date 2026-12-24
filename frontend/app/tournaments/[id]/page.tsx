@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import CrossTable from "@/components/CrossTable";
+import Loading from "@/components/Loading";
 import { useAccount } from "@/lib/account";
 import type { Tournament, TournamentPairing } from "@/lib/api";
 import { formatDate, formatWhen, leaders, MODE_LABEL, ROUNDS_LABEL, STATUS_LABEL, TOURNAMENT_LABEL, WINNER_LABEL } from "@/lib/labels";
@@ -49,7 +50,7 @@ export default function TournamentPage() {
   if (!tournament) {
     return (
       <main className="page">
-        {error ? <p className="error" role="alert">{error}</p> : <p className="muted">Cargando torneo…</p>}
+        {error ? <p className="error" role="alert">{error}</p> : <Loading>Cargando torneo…</Loading>}
         {error && <p><Link href="/tournaments">Ver todos los torneos</Link></p>}
       </main>
     );
