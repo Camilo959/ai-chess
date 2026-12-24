@@ -60,6 +60,8 @@ function markTerminal(record: GameRecord, status: GameStatus, winner?: 'white' |
  * `note` (jugadas de IA) se guarda en la misma escritura que la jugada: el
  * record de un store real es una copia, y lo que se añada fuera se pierde.
  *
+ * `edit` cambia algo más en esa misma escritura, con la jugada ya puesta.
+ *
  * Lanza: GameOverError, IllegalMoveError. Devuelve undefined si el id no existe.
  */
 export async function applyMoveToGame(
@@ -67,6 +69,7 @@ export async function applyMoveToGame(
   id: string,
   move: string,
   note?: AIMoveNote,
+  edit?: (record: GameRecord) => void,
 ): Promise<GameState | undefined> {
   const view = await getGameView(store, id)
   if (!view) return undefined
@@ -87,6 +90,7 @@ export async function applyMoveToGame(
     notes.push({ ...note, ply: view.record.moves.length, san, by, at: new Date().toISOString() })
   }
 
+  edit?.(view.record)
   const state = toState(view.record, view.game)
   if (state.isCheckmate) {
     // Tras el mate, `turn` es el bando mateado: el ganador es el otro.
@@ -106,17 +110,16 @@ export async function setGameOutcome(
   store: GameStore,
   id: string,
   outcome: GameOutcome,
+  edit?: (record: GameRecord) => void,
 ): Promise<GameState | undefined> {
   const record = await store.get(id)
   if (!record) return undefined
+  edit?.(record)
   record.outcome = outcome
   record.pause = undefined
   record.lastStatus = outcome.kind
-  if (outcome.kind === 'FORFEIT' || outcome.kind === 'RESIGNED') {
-    record.winner = outcome.loser === 'white' ? 'black' : 'white'
-  } else if (outcome.kind === 'ADJUDICATED') {
-    record.winner = outcome.winner
-  }
+  if (outcome.loser) record.winner = outcome.loser === 'white' ? 'black' : 'white'
+  else if (outcome.winner) record.winner = outcome.winner
   record.finishedAt = outcome.at
   await store.save(record)
   return toState(record, replayGame(record.moves))

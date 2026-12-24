@@ -8,8 +8,10 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { Chess } from 'chess.js'
 import { PostgresAccountStore } from '../src/accounts/accountStore.js'
+import { createDuels } from '../src/duels/duels.js'
 import { analyse } from '../src/engine/analysis.js'
 import { applyMoveToGame, clearGamePause, setGamePause } from '../src/services/gameService.js'
+import { NullPublisher } from '../src/realtime/gameHub.js'
 import { PostgresGameStore } from '../src/services/postgresGameStore.js'
 import type { Tournament } from '../src/types.js'
 
@@ -145,7 +147,26 @@ try {
   ok((await accounts.gamesOn(user, day)) === 1 && (await accounts.gamesOn(user, '2026-01-02')) === 0, 'la partida devuelta no cuenta')
   ok((await accounts.githubLogin(user)) === undefined, 'quien no entró con GitHub no tiene usuario')
 
-  // 6) la API pública de Supabase (roles anon y authenticated) no ve ninguna tabla
+  // 6) partida entre dos personas: sitios, reloj y tablas
+  const duels = createDuels({ store, publisher: new NullPublisher() })
+  const made = await duels.create({ color: 'white', clock: '15+10', userId: user })
+  created.push(made.gameId)
+  const listed = async (options = {}) => (await store.list({ limit: 100, ...options })).games.some((g) => g.id === made.gameId)
+  ok(!(await listed()), 'una invitación sin aceptar no sale en el historial')
+  const rival = await duels.join(made.gameId, { invite: made.invite })
+  ok((await listed()) && (await listed({ duels: true })), 'aceptada, sí sale')
+  ok(!(await store.list({ duels: true, limit: 100 })).games.some((g) => g.id === g1.id), 'el filtro de partidas entre personas deja fuera las demás')
+  await duels.move(made.gameId, { userId: user }, 'e4')
+  await duels.move(made.gameId, { key: rival.seat }, 'e5')
+  await duels.draw(made.gameId, { key: made.seat }, true)
+  const played = (await store.get(made.gameId))?.duel
+  ok(played?.drawOffer === 'white' && typeof played.clock?.startedAt === 'number' && played.invite === undefined, 'reloj y oferta de tablas persistidos')
+  await duels.draw(made.gameId, { key: rival.seat }, true)
+  const agreed = await store.get(made.gameId)
+  ok(agreed?.winner === 'draw' && agreed.outcome?.kind === 'AGREED', 'tablas de acuerdo persistidas')
+  duels.close()
+
+  // 7) la API pública de Supabase (roles anon y authenticated) no ve ninguna tabla
   for (const role of ['anon', 'authenticated']) {
     for (const table of ['games', 'tournaments', 'user_keys', 'daily_games']) {
       const rows = await store.sql.begin(async (tx) => {

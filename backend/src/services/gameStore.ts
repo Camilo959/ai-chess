@@ -13,6 +13,7 @@ import type {
   Tournament,
   VersusHumans,
 } from '../types.js'
+import { hasBothPlayers } from '../duels/duel.js'
 import { humanSide } from './gameService.js'
 
 /**
@@ -26,7 +27,7 @@ import { humanSide } from './gameService.js'
  *   cambios se pierden: create() y get() devuelven copias.
  * - saveAnalysis(id, analysis): escritura aparte, porque Stockfish termina
  *   cuando la partida quizá ya avanzó y un save() pisaría la última jugada.
- * - list(options): historial paginado con filtros.
+ * - list(options): historial paginado con filtros, sin las invitaciones que nadie aceptó.
  * - stats(): agregados para la página de estadísticas.
  * - *Tournament(s)(): torneos; listTournaments() da los 50 más recientes primero.
  *
@@ -96,6 +97,8 @@ export class InMemoryGameStore implements GameStore {
     const all = [...this.games.values()]
       .filter((g) => (options.providerId ? g.whiteProviderId === options.providerId || g.blackProviderId === options.providerId : true))
       .filter((g) => (options.status ? recordStatus(g) === options.status : true))
+      .filter((g) => (options.duels ? Boolean(g.duel) : true))
+      .filter((g) => !g.duel || hasBothPlayers(g.duel))
       .filter((g) => (options.tournamentId ? g.tournamentId === options.tournamentId : true))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 

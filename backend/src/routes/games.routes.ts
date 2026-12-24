@@ -16,6 +16,8 @@ import type { GameStore } from '../services/gameStore.js'
 import type { AIMode, GameState, GameStatus } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 import type { RouteLimit, RouteLimits } from '../rateLimits.js'
+import type { Duels } from '../duels/duels.js'
+import { seatClaim } from './duels.routes.js'
 import { assertOwner, type Session } from './session.js'
 
 const moveBodySchema = {
@@ -61,12 +63,12 @@ const listQuerySchema = {
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     offset: { type: 'integer', minimum: 0 },
     providerId: { type: 'string', minLength: 1, maxLength: 64 },
-    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'RESIGNED', 'PAUSED'] },
+    status: { type: 'string', enum: ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'RESIGNED', 'TIMEOUT', 'ABANDONED', 'AGREED', 'PAUSED'] },
   },
   additionalProperties: false,
 } as const
 
-const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'RESIGNED', 'PAUSED']
+const STATUSES: GameStatus[] = ['ACTIVE', 'CHECK', 'CHECKMATE', 'STALEMATE', 'DRAW', 'FORFEIT', 'ABORTED', 'ADJUDICATED', 'RESIGNED', 'TIMEOUT', 'ABANDONED', 'AGREED', 'PAUSED']
 
 /** Sus partidas las gobierna el torneo: pararlas por separado lo dejaría cojo. */
 function tournamentGame(reply: FastifyReply, id: string) {
@@ -97,6 +99,7 @@ export function buildGameRoutes(
   orchestrator: Orchestrator,
   publisher: GamePublisher,
   session: Session,
+  duels: Duels,
   limits: RouteLimits | false = false,
   analyst?: Analyst,
 ): FastifyPluginAsync {
@@ -141,6 +144,7 @@ export function buildGameRoutes(
         }
 
         try {
+          if (record.duel) return reply.send(await duels.move(id, await seatClaim(request, session), request.body.move))
           const state = await applyMoveToGame(store, id, request.body.move)
           if (!state) return gameNotFound(reply, id)
           let paused: GameState | undefined
@@ -197,11 +201,15 @@ export function buildGameRoutes(
       },
     )
 
-    /** Se rinde la persona que juega contra una IA. */
+    /** Se rinde una persona, contra una IA o contra otra persona. */
     app.post<{ Params: { id: string } }>('/games/:id/resign', async (request, reply) => {
       const { id } = request.params
       const record = await store.get(id)
       if (!record) return gameNotFound(reply, id)
+      if (record.duel) {
+        await duels.resign(id, await seatClaim(request, session))
+        return reply.send({ resigned: true })
+      }
       assertOwner(record, await session(request))
       if (await orchestrator.resign(id)) return reply.send({ resigned: true })
       return reply.code(409).send({ error: 'CANNOT_RESIGN', message: `Game "${id}" is over or is not played against an AI.` })
@@ -240,7 +248,8 @@ export function buildGameRoutes(
       const view = await getGameView(store, request.params.id)
       if (!view) return gameNotFound(reply, request.params.id)
       const { id } = request.params
-      return reply.send({ ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(id), aiWait: orchestrator.waitOf(id) })
+      const state = { ...toState(view.record, view.game), aiLoopRunning: orchestrator.isRunning(id), aiWait: orchestrator.waitOf(id) }
+      return reply.send(duels.withPresence(state))
     })
 
     /** Notas de todas las jugadas de IA. El estado de la partida solo lleva la última. */
@@ -264,7 +273,7 @@ export function buildGameRoutes(
         if (!view.record.outcome && !view.game.isGameOver()) {
           return reply.code(409).send({ error: 'GAME_NOT_OVER', message: `Game "${id}" is still being played.` })
         }
-        orchestrator.analyseInBackground(id)
+        orchestrator.analyseInBackground(id, view.record.duel && duels.refresh)
         return reply.code(202).send({ analyzing: true, gameId: id })
       },
     )

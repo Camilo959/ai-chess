@@ -12,6 +12,8 @@ import type { ChessAIProvider } from './ai/provider.js'
 import { createOrchestrator, type Orchestrator } from './ai/orchestrator.js'
 import { createAnalyst } from './engine/analyst.js'
 import type { Engine } from './engine/stockfish.js'
+import { createDuels, type Duels } from './duels/duels.js'
+import { buildDuelRoutes } from './routes/duels.routes.js'
 import { buildGameRoutes } from './routes/games.routes.js'
 import { InMemoryGameStore, type GameStore } from './services/gameStore.js'
 import { PostgresGameStore } from './services/postgresGameStore.js'
@@ -57,6 +59,8 @@ export interface BuildAppOptions {
   orchestrator?: Orchestrator
   /** Encargado de los torneos. Por defecto, uno nuevo sobre el mismo almacén. */
   tournaments?: TournamentManager
+  /** Partidas entre personas. Por defecto, sobre el mismo almacén. */
+  duels?: Duels
   /** Motor que valora las partidas. Sin él no hay análisis ni partidas decididas por ventaja. */
   engine?: Engine
   /** Logger de Fastify. Apagado por defecto para no ensuciar la salida de tests. */
@@ -65,7 +69,7 @@ export interface BuildAppOptions {
   corsOrigin?: string | string[] | boolean
   /** Límites por IP; false los desactiva (tests). Por defecto, desde el entorno. */
   rateLimits?: RouteLimits | false
-  /** Al estar listo, deja en pausa las partidas IA huérfanas de un proceso anterior. */
+  /** Al estar listo, recoge las partidas que dejó un proceso anterior: pausa las de IA y espera a las personas. */
   recoverOrphans?: boolean
 }
 
@@ -101,11 +105,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.orchestrator ??
     createOrchestrator({ store, registry: aiRegistry, publisher: hub, analyst, accounts, log: app.log })
 
+  const duels: Duels =
+    options.duels ??
+    createDuels({ store, publisher: hub, onFinished: (id) => orchestrator.analyseInBackground(id, duels.refresh), log: app.log })
   const tournaments = options.tournaments ?? createTournamentManager({ store, registry: aiRegistry, orchestrator, log: app.log })
 
   hub.startHeartbeat()
   app.addHook('onClose', async () => {
     hub.stopHeartbeat()
+    duels.close()
     await tournaments.close()
     // Cada partida IA viva queda guardada en pausa antes de que el proceso termine.
     await orchestrator.stopAll()
@@ -113,7 +121,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   })
 
   app.addHook('onReady', async () => {
-    if (options.recoverOrphans) await orchestrator.recoverOrphans()
+    if (options.recoverOrphans) {
+      await orchestrator.recoverOrphans()
+      await duels.recover()
+    }
     tournaments.start() // después: un torneo a medias reanuda sus partidas en pausa
   })
 
@@ -135,11 +146,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       message: `Too many requests (limit ${context.max}); retry in ${context.after}.`,
     }),
   })
-  app.register(websocket)
-  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, session, limits, analyst))
+  // Los clientes solo mandan un mensaje corto para decir qué sitio ocupan.
+  app.register(websocket, { options: { maxPayload: 8 * 1024 } })
+  app.register(buildGameRoutes(store, aiRegistry, orchestrator, hub, session, duels, limits, analyst))
+  app.register(buildDuelRoutes(duels, session, limits))
   app.register(buildTournamentRoutes(tournaments, session, limits))
   if (accounts) app.register(buildAccountRoutes(accounts, session, limits))
-  app.register(buildLiveRoutes(store, hub, orchestrator))
+  app.register(buildLiveRoutes(store, hub, orchestrator, duels, async (token) => (await accounts?.identify(token))?.id))
 
   app.setErrorHandler((error: FastifyError | ApiFailure, _request, reply) => {
     if (error instanceof ApiFailure) return reply.code(error.status).send({ error: error.code, message: error.message })

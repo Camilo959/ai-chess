@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js'
+import { publicDuel } from '../duels/duel.js'
 import type { GameRecord, GameState, GameStatus } from '../types.js'
 
 /** Jugada ilegal o ilegible: la razón por la que POST /move responde 400. */
@@ -92,5 +93,6 @@ export function toState(record: GameRecord, game: Chess): GameState {
     pause: record.pause,
     lastNote: record.moveReasonings?.at(-1),
     analysis: record.analysis,
+    duel: publicDuel(record),
   }
 }

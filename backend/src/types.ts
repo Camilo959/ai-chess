@@ -1,6 +1,8 @@
 /** Color del jugador al que le toca mover. */
 export type PlayerColor = 'w' | 'b'
 
+export type Side = 'white' | 'black'
+
 /** Estado agregado de la partida, derivado de la posición actual o de un
  *  desenlace administrativo (GameOutcome) fijado sobre el record. */
 export type GameStatus =
@@ -13,6 +15,9 @@ export type GameStatus =
   | 'ABORTED'
   | 'ADJUDICATED'
   | 'RESIGNED'
+  | 'TIMEOUT'
+  | 'ABANDONED'
+  | 'AGREED'
   | 'PAUSED'
 
 /**
@@ -71,14 +76,18 @@ export interface AIWait {
  * Desenlace administrativo (no surge de la posición de ajedrez):
  * - FORFEIT: una IA agotó sus intentos de producir una jugada legal.
  * - ADJUDICATED: la decidió Stockfish (ventaja aplastante o tope de jugadas).
- * - RESIGNED: se rindió la persona que jugaba contra una IA.
- * - ABORTED: tope de jugadas sin Stockfish, stop manual o torneo cancelado.
+ * - RESIGNED: se rindió una persona.
+ * - TIMEOUT: a una persona se le acabó el reloj. Tablas si al rival solo le quedaba el rey.
+ * - ABANDONED: una persona se desconectó y no volvió a tiempo.
+ * - AGREED: tablas de acuerdo entre dos personas.
+ * - ABORTED: tope de jugadas sin Stockfish, stop manual, torneo cancelado o partida
+ *   entre personas que se cortó antes de que movieran las dos.
  */
 export interface GameOutcome {
-  kind: 'FORFEIT' | 'ABORTED' | 'ADJUDICATED' | 'RESIGNED'
-  /** En FORFEIT y RESIGNED: el bando que perdió. */
+  kind: 'FORFEIT' | 'ABORTED' | 'ADJUDICATED' | 'RESIGNED' | 'TIMEOUT' | 'ABANDONED' | 'AGREED'
+  /** En FORFEIT, RESIGNED, TIMEOUT y ABANDONED: el bando que perdió. */
   loser?: 'white' | 'black'
-  /** En ADJUDICATED: el resultado y la regla que se aplicó. */
+  /** En ADJUDICATED, el resultado y su regla. En AGREED y en un TIMEOUT sin perdedor, 'draw'. */
   winner?: 'white' | 'black' | 'draw'
   rule?: 'ADVANTAGE' | 'MOVE_LIMIT'
   reason: string
@@ -123,6 +132,52 @@ export interface GameAnalysis {
   black: SideAnalysis
 }
 
+/** Sitio de una persona: la huella de la clave que guarda su navegador y, si tenía sesión, su cuenta. */
+export interface DuelSeat {
+  key: string
+  userId?: string
+}
+
+export interface DuelClock {
+  initialMs: number
+  /** Lo que gana cada bando al mover. */
+  incrementMs: number
+  /** Milisegundos de cada bando al empezar el turno actual. */
+  white: number
+  black: number
+  /** Cuándo empezó el turno actual (epoch). Ausente hasta que mueven los dos. */
+  startedAt?: number
+}
+
+/** Partida entre dos personas, sin IA, con un dueño por color. Nunca sale tal cual por la API. */
+export interface Duel {
+  white?: DuelSeat
+  black?: DuelSeat
+  /** Huella de la invitación. Ausente una vez usada. */
+  invite?: string
+  clock?: DuelClock
+  drawOffer?: Side
+  /** En qué jugada ofreció tablas cada uno por última vez. */
+  lastDrawOffer?: Partial<Record<Side, number>>
+  /** Quién pidió la revancha, y la partida que salió de ella. */
+  rematchBy?: Side
+  rematchId?: string
+}
+
+/** Lo que se ve de una partida entre personas. Los tiempos son los que quedan al enviarse. */
+export interface DuelState {
+  /** Ya están las dos personas. */
+  ready: boolean
+  /** Color libre mientras falta el rival. */
+  openSide?: Side
+  clock?: { initialMs: number; incrementMs: number; white: number; black: number; running: boolean }
+  /** Milisegundos que le quedan a quien se ha desconectado antes de perder. */
+  absent?: Partial<Record<Side, number>>
+  drawOffer?: Side
+  rematchBy?: Side
+  rematchId?: string
+}
+
 /** Vista completa del estado de una partida. La devuelven los tres endpoints. */
 export interface GameState {
   id: string
@@ -152,6 +207,8 @@ export interface GameState {
   /** Nota de la última jugada hecha por una IA. */
   lastNote?: MoveReasoning
   analysis?: GameAnalysis
+  /** Presente solo en las partidas entre dos personas. */
+  duel?: DuelState
   /** Los dos siguientes los añaden las rutas y el orquestador: el árbitro no los conoce. */
   aiLoopRunning?: boolean
   aiWait?: AIWait
@@ -203,6 +260,7 @@ export interface GameRecord {
   aiMode?: AIMode
   /** Torneo al que pertenece: es él quien la empieza, la pausa y la reanuda. */
   tournamentId?: string
+  duel?: Duel
   /** Partida IA en pausa, a la espera de reanudarse. */
   pause?: GamePause
   /** Último estado conocido; lo fija gameService al persistir. */
@@ -238,6 +296,8 @@ export interface ListGamesOptions {
   providerId?: string
   status?: GameStatus
   tournamentId?: string
+  /** Solo partidas entre dos personas. */
+  duels?: boolean
 }
 
 export interface ListGamesResult {

@@ -158,7 +158,7 @@ export function createOrchestrator(deps: {
       }
     }
     // Con jugadas y sin IA, la están jugando a mano: quien llegue no se la puede quedar.
-    const taken = record.whiteProviderId || record.blackProviderId || (input.ownerId && record.moves.length > 0)
+    const taken = record.duel || record.whiteProviderId || record.blackProviderId || (input.ownerId && record.moves.length > 0)
     if (!running.has(gameId) && !isOver(record) && taken) {
       return { ok: false, status: 409, code: 'GAME_ALREADY_STARTED', message: `Game "${gameId}" already has its players.` }
     }
@@ -456,8 +456,8 @@ export function createOrchestrator(deps: {
   }
 
   /** Analiza una partida terminada sin hacer esperar a nadie, y va difundiendo el avance. */
-  function analyseInBackground(gameId: string): void {
-    const report = () => void publishCurrent(gameId).catch((err) => log.warn(`[analysis] announce failed game=${gameId}: ${err}`))
+  function analyseInBackground(gameId: string, publish: (gameId: string) => Promise<void> = publishCurrent): void {
+    const report = () => void publish(gameId).catch((err) => log.warn(`[analysis] announce failed game=${gameId}: ${err}`))
     void analyst?.update(gameId, report).then(report)
   }
 
