@@ -24,6 +24,17 @@ blanco y negro, con roble, nogal y metal en los tableros.
 - Tablas y líneas finas en lugar de tarjetas.
 - Tiene que funcionar bien en el móvil.
 
+## Identidad
+
+- El icono es un peón, mitad de cada bando, en tinta `#16191a` y roble `#dcbd8c`. Sin
+  más colores, sombras ni esquinas redondeadas.
+- En la web se usa `components/Mark.tsx`; en la pestaña, `app/icon.svg`. Si cambia el
+  dibujo, hay que cambiar los dos y volver a sacar `favicon.ico`, `apple-icon.png`,
+  `opengraph-image.png` y `docs/img/banner.png`.
+- Al cargar, la línea entre los dos colores va y viene, como la ventaja en una partida.
+  Siempre con un texto que diga qué se espera (`components/Loading.tsx`).
+- Las capturas del README se hacen con partidas simuladas, y se dice.
+
 ## Tablero 3D
 
 - React Three Fiber. Piezas clásicas simplificadas, generadas por código: sin

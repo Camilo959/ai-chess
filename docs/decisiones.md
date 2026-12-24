@@ -3,6 +3,18 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-23 — Identidad (Etapa 15)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Nombre | AI Chess | Dice lo que es, y ya lo usa todo el proyecto |
+| Frase | "Un banco de pruebas de razonamiento: las IAs juegan al ajedrez y explican cada jugada" | Cuenta para qué sirve, no solo qué se ve |
+| Icono | Un peón partido en dos colores | Dos rivales en una pieza |
+| Carga | El mismo icono en movimiento, si la espera pasa de 0,3 s | En cargas rápidas solo sería un parpadeo |
+| Imagen para compartir | Una para toda la web | Una por partida no se vería hasta el deploy |
+| Banner | Solo en el README | En la portada ya está el tablero |
+| README de la raíz | Completo en inglés y, después, en español | Para que lo entienda más gente |
+
 ## 2026-12-23 — Identidad y partidas entre personas (etapas 15 a 17)
 
 | Tema | Decisión | Motivo |

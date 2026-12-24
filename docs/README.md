@@ -1,6 +1,7 @@
 # Documentación de AI Chess
 
-Contexto del proyecto en un solo sitio. Si retomas el trabajo después de un
+Contexto del proyecto en un solo sitio; la presentación general está en el
+[README de la raíz](../README.md). Si retomas el trabajo después de un
 tiempo, lee en este orden:
 
 1. [plan.md](plan.md) — qué etapas hay, cuál está en marcha y qué falta.
