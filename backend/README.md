@@ -84,7 +84,8 @@ razonamientos y la valoración de Stockfish (`[%eval]`). Se abre en cualquier pr
   "pgn": "1. e4 e5 2. Nf3",      // historial en PGN
   "turn": "b",                   // "w" | "b"
   "status": "ACTIVE",            // también CHECK, CHECKMATE, STALEMATE, DRAW, FORFEIT,
-                                 // ABORTED, ADJUDICATED, RESIGNED y PAUSED
+                                 // ABORTED, ADJUDICATED, RESIGNED, TIMEOUT, ABANDONED,
+                                 // AGREED y PAUSED
   "inCheck": false,
   "isCheckmate": false,
   "isDraw": false,
@@ -106,13 +107,19 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 404  | `GAME_NOT_FOUND`     | No existe partida con ese id                      |
 | 404  | `UNKNOWN_AI_PROVIDER`| `providerId` no está declarado en la config       |
 | 409  | `AI_LOOP_IN_PROGRESS`| Hay una IA pensando su jugada                     |
-| 409  | `NOT_YOUR_TURN`      | El turno es de una IA                             |
+| 409  | `NOT_YOUR_TURN`      | El turno es de una IA o de la otra persona        |
 | 409  | `GAME_ALREADY_STARTED`| La partida ya tiene jugadores asignados          |
-| 409  | `CANNOT_RESIGN`      | La partida terminó o no es de una persona contra una IA |
+| 409  | `CANNOT_RESIGN`      | La partida terminó o no la juega ninguna persona  |
+| 403  | `NOT_YOUR_SEAT`      | Quien lo pide no juega esa partida entre personas |
+| 403  | `INVITE_INVALID`     | La clave de la invitación no es la buena          |
+| 409  | `INVITE_USED`, `INVITE_CANCELLED`, `OWN_INVITATION` | La invitación ya no vale, o es de quien la abre |
+| 409  | `WAITING_FOR_RIVAL`  | Falta que entre la otra persona                   |
+| 409  | `DRAW_OFFER_TOO_SOON`| Ya ofreció tablas y no ha movido desde entonces   |
+| 409  | `NOT_A_DUEL`         | La partida no es entre dos personas               |
 | 409  | `LOOP_ALREADY_RUNNING`| Ya hay un loop para esa partida                  |
 | 409  | `GAME_PAUSED`        | La partida IA está en pausa: hay que reanudarla o detenerla |
 | 409  | `GAME_NOT_PAUSED`    | Se intentó reanudar una partida que no está en pausa |
-| 409  | `GAME_NOT_OVER`      | Se pidió analizar una partida que se está jugando |
+| 409  | `GAME_NOT_OVER`      | Se pidió el análisis o la revancha de una partida sin terminar |
 | 503  | `ANALYSIS_UNAVAILABLE` | Stockfish está apagado (`ENGINE_NODES=0`)      |
 | 401  | `LOGIN_REQUIRED`     | Falta la sesión o caducó                          |
 | 403  | `NOT_YOUR_GAME`      | La partida es de otra persona                     |
@@ -202,6 +209,37 @@ jugada llega por el WebSocket.
   entre IAs.
 - Tras un reinicio queda en pausa solo si le tocaba a la IA.
 
+## Persona contra persona (Etapa 16)
+
+```bash
+curl -X POST http://localhost:3000/duels \
+  -H "Content-Type: application/json" \
+  -d '{"color": "random", "clock": "10+0"}'
+# → { "gameId", "color", "seat", "invite" }
+```
+
+| Ruta | Qué hace |
+|---|---|
+| `POST /duels` | Crea la partida. `color`: `white`, `black` o `random`. `clock`: `5+0`, `10+0`, `15+10` o ninguno |
+| `POST /games/:id/join` | Ocupa el sitio libre con `{ "invite" }`. Devuelve `color` y `seat` |
+| `POST /games/:id/move` y `/resign` | Las de siempre. Antes de que muevan las dos personas, `/resign` cancela sin resultado |
+| `POST /games/:id/draw` | `{ "agree": true }` ofrece tablas o acepta las del rival; `false` las rechaza |
+| `POST /games/:id/rematch` | Pide la revancha. Cuando la piden las dos, `duel.rematchId` es la partida nueva |
+| `GET /games/:id/seat` | Qué color lleva quien pregunta |
+
+- **Quién es quién**: `seat` es la clave del sitio y va en la cabecera `X-Seat`. No hace
+  falta cuenta; con sesión, el sitio queda también a su nombre. En la base de datos solo se
+  guarda la huella (SHA-256) de las claves, y ninguna sale en el estado de la partida.
+- **Presencia**: quien juega manda `{ "kind": "seat", "seat": "..." }` por el WebSocket (o
+  `"session"`, con su token). Si se cierra su última conexión y no vuelve en 3 minutos,
+  pierde (`ABANDONED`). El estado avisa a los 5 s en `duel.absent`.
+- **Reloj**: corre desde que mueven los dos y lo lleva el servidor, que termina la partida
+  al agotarse (`TIMEOUT`). El estado lleva el tiempo que queda, no una hora: el reloj de
+  cada equipo puede ir adelantado.
+- **Orden**: los cambios de una misma partida pasan de uno en uno (`duels.locked`).
+- **Reinicio**: los dos tienen el plazo entero para volver y el tiempo caído no se cobra.
+- No cuenta en `GET /stats`. En `GET /games` sale cuando entra la segunda persona.
+
 ## Torneos y ELO (Etapa 13)
 
 ```bash
@@ -265,8 +303,8 @@ de API de los modelos.
 | `POST /analysis` por IP | 429 `RATE_LIMITED` | `RATE_ANALYSES_PER_HOUR` (20/h) |
 | Partidas por persona con las claves del servidor | 429 `DAILY_LIMIT` | `DAILY_GAMES_PER_USER` (2 al día) |
 | `PUT /me/keys/:service` por IP | 429 `RATE_LIMITED` | `RATE_KEYS_PER_HOUR` (20/h) |
-| `POST /games` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
-| `POST /move` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
+| `POST /games`, `/duels` y `/join` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
+| `POST /move`, `/draw` y `/rematch` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
 
 - El cupo de loops se reserva antes de cualquier `await`: dos arranques
   simultáneos no pueden superarlo.
@@ -281,8 +319,9 @@ de API de los modelos.
 
 ## Tiempo real: WebSocket (Etapa 6)
 
-`GET /games/:id/live` (upgrade a WebSocket, `ws://` o `wss://`). Solo
-lectura: las jugadas siempre entran por REST y el backend difunde.
+`GET /games/:id/live` (upgrade a WebSocket, `ws://` o `wss://`). Las jugadas siempre
+entran por REST y el backend difunde. Del cliente solo se atiende el mensaje que dice qué
+sitio ocupa en una partida entre personas.
 
 - Al conectar se envía el snapshot actual (con `aiLoopRunning`); después,
   uno por cada jugada o desenlace aplicado por el árbitro.
@@ -373,6 +412,8 @@ Cobertura (Vitest, 181 tests):
   provider colgado, 409s de los endpoints y `aiLoopRunning`.
 - `tests/human.test.ts` — persona contra IA: turnos, rendirse, pausas, análisis
   solo al final y estadísticas aparte.
+- `tests/duels.test.ts` — persona contra persona: invitación, sitios, reloj, ausencias,
+  tablas, revancha y reinicio.
 - `tests/tournament.test.ts` — calendario, qué partida toca según la cuota, torneo
   completo, pausa, cancelación, reinicio y ELO.
 - `tests/accounts.test.ts` — firma de las sesiones, cifrado de claves, permisos por
@@ -407,6 +448,7 @@ backend/
 │   ├── routes/
 │   │   ├── games.routes.ts    # partidas, loop IA, historial, stats y providers
 │   │   ├── tournaments.routes.ts # torneos
+│   │   ├── duels.routes.ts    # partidas entre personas
 │   │   ├── account.routes.ts  # /me: perfil y claves
 │   │   ├── session.ts         # sesión y permisos de cada petición
 │   │   └── live.routes.ts     # GET /games/:id/live (WebSocket)
@@ -414,6 +456,9 @@ backend/
 │   │   ├── gameStore.ts       # interfaz GameStore + InMemoryGameStore
 │   │   ├── postgresGameStore.ts # GameStore sobre Postgres/Supabase
 │   │   └── gameService.ts     # aplicar jugada y desenlaces (servicio interno)
+│   ├── duels/
+│   │   ├── duel.ts            # reglas: sitios, reloj y lo que se ve
+│   │   └── duels.ts           # acciones, presencia y temporizadores
 │   ├── tournaments/
 │   │   ├── schedule.ts        # emparejamientos, siguiente partida y clasificación
 │   │   └── manager.ts         # juega los torneos en segundo plano
