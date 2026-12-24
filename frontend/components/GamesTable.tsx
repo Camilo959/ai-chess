@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { GameSummary } from "@/lib/api";
+import type { GameSummary, Side } from "@/lib/api";
 import { formatDate, resultLabel } from "@/lib/labels";
 
 /** Lista de partidas. La usan la portada y el historial. */
@@ -10,6 +10,9 @@ export default function GamesTable({
   games: GameSummary[];
   nameOf: (id: string | undefined, human?: string) => string;
 }) {
+  /** "Ana (Gemini)" si la IA juega por una persona. */
+  const player = (g: GameSummary, side: Side, id: string | undefined) => (g.players ? `${g.players[side]} (${nameOf(id)})` : nameOf(id));
+
   return (
     <div className="table-scroll">
       <table className="table">
@@ -26,8 +29,8 @@ export default function GamesTable({
         <tbody>
           {games.map((g) => (
             <tr key={g.id}>
-              <td data-won={g.winner === "white" || undefined}>{nameOf(g.whiteProviderId)}</td>
-              <td data-won={g.winner === "black" || undefined}>{nameOf(g.blackProviderId)}</td>
+              <td data-won={g.winner === "white" || undefined}>{player(g, "white", g.whiteProviderId)}</td>
+              <td data-won={g.winner === "black" || undefined}>{player(g, "black", g.blackProviderId)}</td>
               <td>{resultLabel(g)}</td>
               <td className="num">{Math.ceil(g.moveCount / 2)}</td>
               <td className="nowrap">{formatDate(g.createdAt)}</td>

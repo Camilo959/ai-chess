@@ -20,7 +20,8 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : "Error
  * - Evento con versión exactamente known+1 → se pinta directamente.
  * - Misma versión con estado distinto → desenlace administrativo o pausa; con más
  *   posiciones analizadas → Stockfish acaba de valorarla. Entre personas se pinta
- *   siempre: tablas, reloj y ausencias cambian sin que nadie mueva.
+ *   siempre: tablas, reloj y ausencias cambian sin que nadie mueva. Y entre sus IAs,
+ *   cuando entra el rival.
  * - Versión <= known (eco de la propia jugada, snapshot al reconectar) → se ignora.
  * - Salto sospechoso (> known+1, p. ej. tras una reconexión) → se pide
  *   verificación al árbitro con GET /games/:id.
@@ -95,7 +96,9 @@ export function useGame(gameId: string) {
       const knownVersion = known.moveHistory.length;
       const newEvals = analyzedCount(incoming) > analyzedCount(known);
       if (version === knownVersion && newEvals && isOver(incoming)) setAnalyzing(true);
-      if (version === knownVersion && (incoming.duel || incoming.status !== known.status || newEvals)) return apply(incoming);
+      const changed =
+        incoming.status !== known.status || incoming.pause?.at !== known.pause?.at || incoming.aiDuel?.ready !== known.aiDuel?.ready;
+      if (version === knownVersion && (incoming.duel || changed || newEvals)) return apply(incoming);
       if (version === knownVersion) setWait(incoming.aiWait ?? null);
       if (version <= knownVersion) return;
       if (version === knownVersion + 1) apply(incoming);

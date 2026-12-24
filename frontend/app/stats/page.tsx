@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Loading from "@/components/Loading";
+import RankingTabs from "@/components/RankingTabs";
 import { getStats, type AIMode, type GameStats, type ProviderStats } from "@/lib/api";
 import { MODE_LABEL } from "@/lib/labels";
 import { useProviders } from "@/lib/useProviders";
@@ -54,6 +55,7 @@ export default function StatsPage() {
   return (
     <main className="page">
       <h1>Modelos</h1>
+      <RankingTabs />
 
       <div className="filters">
         <label>

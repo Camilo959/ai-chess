@@ -3,14 +3,17 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import AIPlan from "@/components/AIPlan";
 import Board from "@/components/board/Board";
+import DailyGames from "@/components/DailyGames";
 import GamesTable from "@/components/GamesTable";
 import { useAccount } from "@/lib/account";
 import { loginAvailable } from "@/lib/auth";
-import { createDuel, createGame, listGames, startAILoop, startVersusAI, type AIMode, type ClockId, type GameSummary, type Side } from "@/lib/api";
-import { CLOCK_LABEL, formatWhen, MODE_HELP, MODE_LABEL } from "@/lib/labels";
+import { createAIDuel, createDuel, createGame, listGames, startAILoop, startVersusAI, type AIMode, type ClockId, type GameSummary, type Side } from "@/lib/api";
+import { CLOCK_LABEL, MODE_HELP, MODE_LABEL } from "@/lib/labels";
 import { saveSeat } from "@/lib/seatStorage";
-import { useProviders } from "@/lib/useProviders";
+import { useAIPlan } from "@/lib/useAIPlan";
+import { gamesLeft, useProviders } from "@/lib/useProviders";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const MODES = Object.keys(MODE_LABEL) as AIMode[];
@@ -18,6 +21,8 @@ const MODES = Object.keys(MODE_LABEL) as AIMode[];
 const YOU = "you";
 /** Ese color lo llevará quien abra el enlace de invitación. */
 const FRIEND = "friend";
+/** Ese color lo llevará la IA de quien abra el enlace. */
+const RIVAL_AI = "rival-ai";
 const CLOCKS = Object.keys(CLOCK_LABEL) as ClockId[];
 
 /** Portada: el tablero y el emparejamiento, con las últimas partidas debajo. */
@@ -32,6 +37,7 @@ export default function HomePage() {
   const [recent, setRecent] = useState<GameSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const plan = useAIPlan();
 
   const white = picked.white ?? providers[0]?.id ?? "";
   const black = picked.black ?? (providers[1] ?? providers[0])?.id ?? "";
@@ -44,19 +50,19 @@ export default function HomePage() {
 
   const youPlay = white === YOU || black === YOU;
   const friend = white === FRIEND || black === FRIEND;
+  const versusAI = white === RIVAL_AI || black === RIVAL_AI;
   const noAI = friend || (white === YOU && black === YOU);
   const needsLogin = !noAI && userId === null;
 
-  // Con clave propia para todos sus modelos, la partida no cuenta en el límite diario.
-  const services = providers.filter((p) => p.id === white || p.id === black).map((p) => p.service);
-  const ownKeys = services.every((id) => profile?.services.some((s) => s.id === id && s.savedAt));
-  const daily = noAI || ownKeys ? undefined : profile?.daily;
-  const left = daily && Math.max(0, daily.limit - daily.used);
+  const left = noAI ? undefined : gamesLeft(profile, providers, [white, black]);
 
-  /** Contra otra persona, el otro color es siempre tuyo. */
+  /** Contra otra persona, el otro color es tuyo; contra su IA, de la tuya. */
   function pick(color: Side, value: string) {
+    const isModel = (id: string) => providers.some((p) => p.id === id);
     const rest = color === "white" ? black : white;
-    const other = value === FRIEND ? YOU : rest === FRIEND && value !== YOU ? YOU : rest;
+    let other = rest;
+    if (value === FRIEND || (rest === FRIEND && value !== YOU && value !== RIVAL_AI)) other = YOU;
+    else if ((value === RIVAL_AI && !isModel(rest)) || (rest === RIVAL_AI && !isModel(value))) other = providers[0]?.id ?? "";
     setPicked(color === "white" ? { white: value, black: other } : { white: other, black: value });
   }
 
@@ -67,6 +73,14 @@ export default function HomePage() {
       if (friend) {
         const { gameId, color, seat, invite } = await createDuel(random ? "random" : white === YOU ? "white" : "black", clock);
         saveSeat(gameId, { color, key: seat, invite });
+        router.push(`/game/${gameId}`);
+        return;
+      }
+      if (versusAI) {
+        await plan.settle();
+        const own = white === RIVAL_AI ? "black" : "white";
+        const { gameId, color, invite } = await createAIDuel(random ? "random" : own, own === "white" ? white : black, plan.strategy);
+        saveSeat(gameId, { color, invite });
         router.push(`/game/${gameId}`);
         return;
       }
@@ -92,6 +106,7 @@ export default function HomePage() {
         ))}
         <option value={YOU}>Tú</option>
         <option value={FRIEND}>Otra persona</option>
+        <option value={RIVAL_AI}>La IA de otra persona</option>
       </select>
     </div>
   );
@@ -113,6 +128,11 @@ export default function HomePage() {
             <button type="button" className="plain" onClick={() => setPicked({ white: black, black: white })} disabled={starting}>
               Cambiar colores
             </button>
+            {!versusAI && (
+              <button type="button" className="plain" onClick={() => pick("black", RIVAL_AI)} disabled={starting || !providers.length}>
+                Retar a la IA de otra persona
+              </button>
+            )}
             {!friend && (
               <button type="button" className="plain" onClick={() => setPicked({ white: YOU, black: FRIEND })} disabled={starting}>
                 Invitar a otra persona
@@ -120,7 +140,7 @@ export default function HomePage() {
             )}
           </div>
 
-          {!noAI && <fieldset className="modes" disabled={starting}>
+          {!noAI && !versusAI && <fieldset className="modes" disabled={starting}>
             <legend>Ayuda para {youPlay ? "la IA" : "cada IA"}</legend>
             {MODES.map((m) => (
               <label key={m}>
@@ -149,16 +169,27 @@ export default function HomePage() {
             </fieldset>
           )}
 
+          {versusAI && !needsLogin && (
+            <>
+              <AIPlan {...plan.fields} disabled={starting} />
+              <label className="check">
+                <input type="checkbox" checked={random} disabled={starting} onChange={(e) => setRandom(e.target.checked)} />
+                <span>Sortear los colores</span>
+              </label>
+            </>
+          )}
+
           {(error ?? providersError) && <p className="error" role="alert">{error ?? providersError}</p>}
 
           <div className="actions">
             {needsLogin && loginAvailable ? (
               <button type="button" className="primary" onClick={signIn}>Entrar con GitHub</button>
             ) : (
-              <button type="button" className="primary" onClick={start} disabled={starting || (!noAI && !providers.length) || left === 0 || needsLogin}>
-                {starting ? "Empezando…" : friend ? "Crear invitación" : "Empezar partida"}
+              <button type="button" className="primary" onClick={start} disabled={starting || (!noAI && !providers.length) || left === 0 || needsLogin || (versusAI && !plan.ready)}>
+                {starting ? "Empezando…" : friend || versusAI ? "Crear invitación" : "Empezar partida"}
               </button>
             )}
+            {versusAI && !needsLogin && <span className="muted">Te daremos un enlace para tu rival.</span>}
             {noAI && <span className="muted">{friend ? "Te daremos un enlace. Nadie necesita cuenta." : "Moverás las piezas de los dos colores."}</span>}
           </div>
           {needsLogin && (
@@ -168,14 +199,7 @@ export default function HomePage() {
                 : "Este servidor no tiene configurado el inicio de sesión. Puedes jugar contra otra persona o mover los dos colores."}
             </p>
           )}
-          {daily && left !== undefined && (
-            <p className="muted">
-              {left === 0
-                ? `Ya jugaste tus partidas de hoy. Tendrás más ${formatWhen(daily.resetsAt)}, o sigue sin límite `
-                : `${left === 1 ? "Te queda 1 partida" : `Te quedan ${left} partidas`} hoy. Sin límite `}
-              <Link href="/account">con tus claves</Link>.
-            </p>
-          )}
+          <DailyGames profile={profile} left={left} />
         </section>
       </div>
 

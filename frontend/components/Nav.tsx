@@ -9,7 +9,7 @@ import Mark from "./Mark";
 const LINKS = [
   ["/games", "Historial"],
   ["/tournaments", "Torneos"],
-  ["/stats", "Modelos"],
+  ["/stats", "Clasificación"],
 ] as const;
 
 export default function Nav() {

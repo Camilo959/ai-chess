@@ -12,13 +12,14 @@ import Loading from "./Loading";
 import PgnLinks from "./PgnLinks";
 import ReplayControls from "./ReplayControls";
 import ScoreSheet from "./ScoreSheet";
+import Strategies from "./Strategies";
 import { useAccount } from "@/lib/account";
 import type { GamePause, GameSnapshot, Side } from "@/lib/api";
 import { clockLabel, formatDate, formatTime, formatWhen, illegalMoves, MODE_LABEL, SIDE_LABEL, STATUS_LABEL } from "@/lib/labels";
 import { useGameLive, type LiveStatus } from "@/lib/live";
 import { describePosition } from "@/lib/position";
-import { saveSeat, type Seat } from "@/lib/seatStorage";
-import { otherSide, useSeat } from "@/lib/seats";
+import { readSeat, saveSeat, type Seat } from "@/lib/seatStorage";
+import { otherSide, useMyAI, useSeat } from "@/lib/seats";
 import { isOver, useGame } from "@/lib/useGame";
 import { useProviders } from "@/lib/useProviders";
 import { usePastNotes, useReplay } from "@/lib/useReplay";
@@ -60,6 +61,19 @@ function pauseText(pause: GamePause, model: string, inTournament: boolean, mine:
   return `${why} La partida está guardada. ${when}`;
 }
 
+/** Entre las IAs de dos personas, la partida sigue sola: solo se dice qué falta y cuándo. */
+function aiDuelPauseText(pause: GamePause, names: Record<Side, string>, model: string): string {
+  const who = pause.side ? names[pause.side] : "";
+  const causes: Partial<Record<GamePause["reason"], string>> = {
+    QUOTA: `La IA de ${who} se quedó sin cuota.`,
+    PROVIDER: `El servicio de ${model}, la IA de ${who}, no responde.`,
+    LIMIT: `${who} no tiene más partidas hoy.`,
+    RESTART: "El servidor se reinició.",
+  };
+  const later = pause.retryAt && Date.parse(pause.retryAt) > Date.now();
+  return `${causes[pause.reason] ?? "Descanso para dejar sitio a otras partidas."} Seguirá sola ${later ? formatWhen(pause.retryAt!) : "en cuanto se pueda"}. Si pasa 7 días sin jugadas, se cierra sin resultado.`;
+}
+
 /** Cómo se nombra a un bando en mitad de una frase. */
 function mention(name: string): string {
   if (name === "Rival") return "tu rival";
@@ -98,6 +112,7 @@ function resultText(game: GameSnapshot, names: Record<Side, string>, you?: Side)
     if (reason.startsWith("time limit")) return "Terminada sin resultado: llegó al tiempo máximo."; // hasta la Etapa 12
     if (reason === "cancelled by a player") return "Partida cancelada, sin resultado.";
     if (reason === "a player left before moving") return "Cancelada: alguien se fue antes de hacer su primera jugada.";
+    if (reason === "no moves for too long") return "Sin resultado: pasó 7 días sin jugadas.";
     if (reason === "both players left") return "Sin resultado: el servidor se reinició y no volvió nadie.";
     return "Partida detenida, sin resultado.";
   }
@@ -150,6 +165,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const { nameOf } = useProviders();
   const { userId, profile } = useAccount();
   const seat = useSeat(gameId, Boolean(game?.duel), userId);
+  const myAI = useMyAI(gameId, Boolean(game?.aiDuel), userId);
   const liveStatus = useGameLive(gameId, onLiveMessage, seat);
   useRematch(gameId, game, seat, !readOnly);
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
@@ -170,7 +186,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   }
 
   // Hasta saber de quién es la sesión no se sabe si la partida es suya ni cómo girar el tablero.
-  if (!game || !moves || !position || userId === undefined || (game.duel && seat === undefined)) {
+  if (!game || !moves || !position || userId === undefined || (game.duel && seat === undefined) || (game.aiDuel && myAI === undefined)) {
     return (
       <main className="page">
         <Loading>Cargando partida…</Loading>
@@ -183,19 +199,24 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const versusAI = !isAIGame && Boolean(game.whiteProviderId || game.blackProviderId);
   // Las partidas con IA son de quien las creó; las que no tienen dueño, del administrador.
   const mine = game.ownerId ? game.ownerId === userId : Boolean(profile?.admin);
-  const inCharge = mine && !game.tournamentId && (isAIGame || versusAI);
-  const { duel } = game;
-  const waiting = Boolean(duel && !duel.ready && !over);
-  const watching = readOnly || (versusAI && !mine) || Boolean(duel && !seat);
+  const inCharge = mine && !game.tournamentId && !game.aiDuel && (isAIGame || versusAI);
+  const { duel, aiDuel } = game;
+  const openSide = duel?.openSide ?? aiDuel?.openSide;
+  const waiting = Boolean(openSide) && !over;
+  const watching = readOnly || Boolean(aiDuel) || (versusAI && !mine) || Boolean(duel && !seat);
   const you: Side | undefined = watching ? undefined : duel ? seat?.color : !versusAI ? undefined : game.whiteProviderId ? "black" : "white";
   const human = (side: Side) => (side === you ? "Tú" : versusAI ? "Jugador" : duel && you ? "Rival" : SIDE_LABEL[side]);
-  const names = { white: nameOf(game.whiteProviderId, human("white")), black: nameOf(game.blackProviderId, human("black")) };
+  const nameFor = (side: Side, providerId: string | undefined) => (aiDuel ? aiDuel[side]?.alias ?? "Rival" : nameOf(providerId, human(side)));
+  const names = { white: nameFor("white", game.whiteProviderId), black: nameFor("black", game.blackProviderId) };
+  /** El lado de quien mira, aunque mueva su IA: va abajo. */
+  const near = you ?? myAI?.color;
+  const invite = seat?.invite ?? (myAI ? readSeat(gameId)?.invite : undefined);
   const reviewing = ply < total;
   const turn = total % 2 ? "b" : "w";
   const participating = !watching && !isAIGame && !over && !game.pause && !waiting;
   const canMove = participating && !busy && !loopRunning && !reviewing && (!you || you[0] === turn);
   // Entre personas, antes de que muevan las dos no hay nada que perder: se cancela.
-  const canResign = Boolean(you) && !over && !game.pause && (!duel || total >= 2);
+  const canResign = myAI ? !over && !waiting : Boolean(you) && !over && !game.pause && (!duel || total >= 2);
   const last = moves[ply - 1];
   const toMove = ply % 2 ? "negras" : "blancas";
 
@@ -218,7 +239,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
       activity = wait
         ? `${wait.reason === "QUOTA" ? "Espera cuota" : "Reintenta la conexión"} hasta las ${formatTime(wait.until)}`
         : "Pensando";
-    } else if (waiting && duel?.openSide === side) activity = "Aún no ha entrado";
+    } else if (waiting && openSide === side) activity = "Aún no ha entrado";
     else if (onTurn) activity = side === you ? "Tu turno" : "Le toca mover";
     else if (over && fullyAnalyzed && analysis) {
       const { moves: played, accuracy, blunders } = analysis[side];
@@ -228,7 +249,10 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
     return (
       <div key={side} className="player" data-turn={onTurn || undefined}>
         <span className="swatch" data-color={color} aria-hidden="true" />
-        <span className="player-name">{names[side]}</span>
+        <span className="player-name">
+          {names[side]}
+          {aiDuel?.[side] && <span className="player-model">{nameOf(aiDuel[side].providerId)}</span>}
+        </span>
         {duel?.clock && (
           <span className="clock time" role="timer" data-running={ticking || undefined}>
             <Countdown ms={duel.clock[side]} since={receivedAt} running={ticking} />
@@ -255,7 +279,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
           lastMove={position.lastMove}
           check={position.check}
           targets={position.targets}
-          orientation={you === "black" ? "b" : "w"}
+          orientation={near === "black" ? "b" : "w"}
           onMove={canMove ? play : undefined}
           label={`Tablero. ${last ? `Última jugada: ${last}. ` : ""}${over && !reviewing ? resultText(game, names, you) : `Mueven ${toMove}.`}`}
           tools={total > 0 && <ReplayControls moves={moves} ply={ply} playing={playing} onGo={go} onTogglePlay={togglePlay} />}
@@ -291,20 +315,26 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
 
         <div className="players">
           {/* Como en el tablero: quien juega abajo, abajo. */}
-          {(you === "black" ? (["white", "black"] as const) : (["black", "white"] as const)).map(player)}
+          {(near === "black" ? (["white", "black"] as const) : (["black", "white"] as const)).map(player)}
         </div>
 
         <div aria-live="polite">
           {over && <p className="notice">{resultText(game, names, you)}</p>}
           {!over && !sending && game.status === "CHECK" && <p className="notice notice-check">Jaque</p>}
-          {game.pause && !over && <p className="notice">{pauseText(game.pause, nameOf(game.pause.providerId), Boolean(game.tournamentId), inCharge)}</p>}
+          {game.pause && !over && <p className="notice">
+            {aiDuel
+              ? aiDuelPauseText(game.pause, names, nameOf(game.pause.providerId))
+              : pauseText(game.pause, nameOf(game.pause.providerId), Boolean(game.tournamentId), inCharge)}
+          </p>}
           {duel && !over && <DuelNotices duel={duel} you={you} started={total >= 2} since={receivedAt} onDraw={draw} />}
           {duel && over && you && duel.rematchBy === otherSide(you) && !duel.rematchId && <p className="notice">Tu rival quiere la revancha.</p>}
           {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
 
-        {waiting && you && seat?.invite && <Invite gameId={gameId} invite={seat.invite} />}
-        {waiting && you && !seat?.invite && <p>Falta tu rival. El enlace para invitar está en el navegador donde creaste la partida.</p>}
+        {waiting && near && invite && <Invite gameId={gameId} invite={invite} ai={Boolean(aiDuel)} />}
+        {waiting && near && !invite && <p>Falta tu rival. El enlace para invitar está en el navegador donde creaste la partida.</p>}
+
+        {aiDuel && <Strategies aiDuel={aiDuel} own={myAI?.strategy} />}
 
         {analysis && total > 0 && <Advantage analysis={analysis} moves={moves} ply={ply} live={!over} onSelect={go} />}
         {!waiting && <ScoreSheet moves={moves} evals={analysis?.evals} ply={ply} onSelect={go} />}
@@ -329,10 +359,11 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
           {((loopRunning && isAIGame) || game.pause) && !over && inCharge && <button type="button" onClick={stop}>Detener partida</button>}
           {participating && duel && you && total >= 2 && !duel.drawOffer && !resigning && <button type="button" onClick={() => draw(true)}>Ofrecer tablas</button>}
           {duel && you && !over && total < 2 && <button type="button" onClick={resign}>Cancelar partida</button>}
+          {myAI && waiting && <button type="button" onClick={resign}>Cancelar invitación</button>}
           {canResign && !resigning && <button type="button" onClick={() => setResigning(true)}>Rendirse</button>}
           {canResign && resigning && (
             <>
-              <span>¿Rendirte?</span>
+              <span>{myAI ? "Tu IA perderá la partida. ¿Rendirte?" : "¿Rendirte?"}</span>
               <button type="button" onClick={() => { setResigning(false); void resign(); }}>Rendirme</button>
               <button type="button" autoFocus onClick={() => setResigning(false)}>Seguir jugando</button>
             </>

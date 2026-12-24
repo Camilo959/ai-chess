@@ -33,6 +33,8 @@ export type AIMode = "guided" | "unguided";
 export interface GamePause {
   reason: "QUOTA" | "PROVIDER" | "RESTART" | "TIME" | "MANUAL" | "LIMIT";
   providerId?: string;
+  /** Bando que no puede seguir, en QUOTA, PROVIDER y LIMIT. */
+  side?: Side;
   at: string;
   retryAt?: string;
 }
@@ -128,6 +130,23 @@ export interface DuelState {
   rematchId?: string;
 }
 
+/** Lo que se ve de cada persona en una partida entre sus IAs. */
+export interface AIDuelPlayer {
+  alias: string;
+  providerId: string;
+  /** Solo al terminar. */
+  strategy?: string;
+}
+
+/** Partida entre las IAs de dos personas. */
+export interface AIDuelState {
+  ready: boolean;
+  /** Color libre mientras falta el rival. */
+  openSide?: Side;
+  white?: AIDuelPlayer;
+  black?: AIDuelPlayer;
+}
+
 /** Estado de la partida que devuelve el backend (subconjunto que usa la UI). */
 export interface GameState {
   id: string;
@@ -153,6 +172,7 @@ export interface GameState {
   lastNote?: MoveNote;
   analysis?: GameAnalysis;
   duel?: DuelState;
+  aiDuel?: AIDuelState;
   /** Hay una IA pensando su jugada. */
   aiLoopRunning?: boolean;
   aiWait?: AIWait;
@@ -176,6 +196,8 @@ export interface GameSummary {
   blackProviderId?: string;
   aiMode?: AIMode;
   outcome?: GameOutcome;
+  /** Apodos de quienes la juegan con su IA. */
+  players?: Record<Side, string>;
 }
 
 export interface ProviderStats {
@@ -230,6 +252,17 @@ export interface GameStats {
   headToHead: HeadToHeadStats[];
   versusHumans: VersusHumans[];
   totals: { games: number; finished: number; aborted: number };
+}
+
+/** Una persona en la clasificación de partidas entre las IAs de dos personas. */
+export interface PlayerRating {
+  alias: string;
+  elo: number;
+  margin: number;
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
 }
 
 export type TournamentStatus = "RUNNING" | "PAUSED" | "FINISHED" | "CANCELLED";
@@ -295,6 +328,8 @@ export interface Profile {
   login: string;
   /** Dueño del servidor: juega sin límite y lleva los torneos. */
   admin: boolean;
+  /** Nombre público en las partidas de su IA contra la de otra persona. Ausente hasta que lo elige. */
+  alias?: string;
   /** Partidas de hoy con la cuota del servidor. Ausente si no tiene límite. */
   daily?: { limit: number; used: number; resetsAt: string };
   services: AIService[];
@@ -366,6 +401,7 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   INVITE_USED: "Otra persona ya aceptó esta invitación.",
   INVITE_CANCELLED: "Quien envió esta invitación la canceló.",
   INVITE_INVALID: "El enlace no es válido. Pide que te lo envíen otra vez, entero.",
+  INVITE_EXPIRED: "Esta invitación caducó. Pide una nueva.",
   OWN_INVITATION: "Esta invitación es tuya. Envíasela a otra persona.",
   DRAW_OFFER_TOO_SOON: "Ya ofreciste tablas. Haz otra jugada antes de volver a ofrecerlas.",
   CANNOT_RESIGN: "La partida ya terminó.",
@@ -387,6 +423,12 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   GITHUB_REQUIRED: "Para jugar hay que entrar con GitHub.",
   NOT_YOUR_GAME: "Solo quien creó esta partida puede hacer eso.",
   ADMIN_ONLY: "Solo el dueño del servidor puede hacer eso.",
+  RIVAL_DAILY_LIMIT: "Tu rival ya no tiene partidas hoy. La invitación seguirá valiendo mañana.",
+  AI_DUEL_GAME: "En esta partida juegan solo las IAs.",
+  STRATEGY_EMPTY: "Escribe una estrategia para tu IA.",
+  ALIAS_REQUIRED: "Elige antes un apodo en Cuenta.",
+  ALIAS_INVALID: "El apodo debe tener entre 3 y 20 letras o números. Dentro puede llevar espacios, puntos o guiones sueltos.",
+  ALIAS_TAKEN: "Ese apodo ya es de otra persona. Prueba con otro.",
   DAILY_LIMIT: "Ya jugaste tus partidas de hoy. Guarda tus claves en Cuenta para seguir sin límite.",
   KEY_REJECTED: "El servicio rechaza esa clave. Comprueba que está completa y activa.",
   KEY_NOT_CHECKED: "El servicio no contesta y no se pudo comprobar la clave. Prueba en un momento.",
@@ -416,6 +458,15 @@ export async function saveKey(service: string, key: string): Promise<Profile> {
 
 export function deleteKey(service: string): Promise<Profile> {
   return signed<Profile>(`/me/keys/${encodeURIComponent(service)}`, { method: "DELETE" });
+}
+
+/** Cambia el nombre público de la cuenta. */
+export function saveAlias(alias: string): Promise<Profile> {
+  return signed<Profile>("/me/alias", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ alias }),
+  });
 }
 
 export function createGame(): Promise<GameState> {
@@ -535,6 +586,39 @@ export function answerDraw(gameId: string, agree: boolean): Promise<unknown> {
 
 export function askRematch(gameId: string): Promise<unknown> {
   return asPlayer(gameId, "rematch");
+}
+
+export const STRATEGY_MAX = 300;
+
+/** Reta a otra persona con una IA. La clave de la invitación solo se da aquí. */
+export function createAIDuel(
+  color: Side | "random",
+  providerId: string,
+  strategy: string,
+): Promise<{ gameId: string; color: Side; invite: string }> {
+  return signed("/ai-duels", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ color, providerId, strategy }),
+  });
+}
+
+/** Acepta el reto: las IAs empiezan a jugar. */
+export function joinAIDuel(gameId: string, invite: string, providerId: string, strategy: string): Promise<{ color: Side }> {
+  return signed(`/ai-duels/${encodeURIComponent(gameId)}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ invite, providerId, strategy }),
+  });
+}
+
+/** El color y la estrategia de quien pregunta. */
+export function getMyAI(gameId: string): Promise<{ color: Side; strategy: string }> {
+  return signed(`/ai-duels/${encodeURIComponent(gameId)}/mine`);
+}
+
+export function getPlayerRanking(): Promise<{ players: PlayerRating[] }> {
+  return request<{ players: PlayerRating[] }>("/ai-duels/ranking");
 }
 
 export function listTournaments(): Promise<{ tournaments: Tournament[] }> {
