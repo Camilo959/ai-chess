@@ -10,6 +10,8 @@ partidas las sirve siempre el backend.
 | Ver partidas, torneos y estadísticas; mover los dos colores a mano | Cualquiera |
 | Empezar una partida con IAs | Quien tenga sesión, dentro de su límite diario |
 | Mover, rendirse, reanudar o detener una partida con IAs | Solo quien la empezó |
+| Enfrentar tu IA a la de otra persona | Quien tenga sesión y apodo; cada lado, dentro de su límite |
+| Rendirse en esa partida | Cada persona, por su lado. Nadie puede pararla ni reanudarla |
 | Torneos y partidas sin dueño (las anteriores al login) | El administrador |
 
 - **Límite diario**: 2 partidas por persona con la cuota del servidor
@@ -18,6 +20,8 @@ partidas las sirve siempre el backend.
 - **Claves propias**: si la persona guardó la de todos los servicios que usa la
   partida, juega con ellas y sin límite. Si le falta una, esa la pone el servidor y
   la partida cuenta.
+- **Tu IA contra la de otra persona**: cada lado va aparte. Quien tiene la clave de su
+  modelo la usa solo para su IA; a quien no la tiene, le cuenta como una de sus partidas.
 - **Administrador**: el usuario de GitHub de `ADMIN_GITHUB_LOGIN`. Juega sin límite.
 
 ## Configurarlo (unos 5 minutos)

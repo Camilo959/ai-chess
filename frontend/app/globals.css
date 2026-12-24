@@ -621,6 +621,37 @@ h3 {
   font-size: 0.9rem;
 }
 
+.player-model {
+  display: block;
+  color: var(--ink-2);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.strategies {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.strategies dl {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.strategies dt {
+  color: var(--ink-2);
+  font-size: 0.9rem;
+}
+
+.strategies dd {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.strategies .muted {
+  font-size: 0.9rem;
+}
+
 /* Emparejamiento */
 
 .pairing {
@@ -651,6 +682,54 @@ h3 {
   margin-top: 0.5rem;
   padding-top: 0.9rem;
   border-top: 1px solid var(--line);
+}
+
+/* Lo que se prepara para la IA propia */
+
+.plan {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.plan label {
+  font-weight: 600;
+}
+
+.plan input,
+.plan textarea {
+  width: 100%;
+  min-width: 0;
+  border-color: var(--line);
+  background: #f4f5f3;
+}
+
+.plan-help {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+}
+
+.plan-help + label {
+  margin-top: 0.6rem;
+}
+
+.plan-help .time {
+  white-space: nowrap;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+
+.check input {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--ink);
 }
 
 /* Invitación */
@@ -770,7 +849,8 @@ h3 {
 button,
 .button,
 select,
-input:not([type]),
+textarea,
+input:where(:not([type])),
 input[type="password"] {
   font: inherit;
   color: var(--ink);
@@ -799,7 +879,8 @@ button:hover:not(:disabled),
 }
 
 button:disabled,
-select:disabled {
+select:disabled,
+textarea:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -847,6 +928,16 @@ select:hover:not(:disabled) {
   gap: 0.75rem 1rem;
 }
 
+textarea {
+  display: block;
+  resize: vertical;
+}
+
+::placeholder {
+  color: #7b8281;
+  opacity: 1;
+}
+
 .move-input {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -888,6 +979,27 @@ select:hover:not(:disabled) {
 
 .filters .muted {
   padding-bottom: 0.6rem;
+}
+
+.tabs {
+  display: flex;
+  gap: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.tabs a {
+  padding-block: 0.25rem;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.tabs a:hover,
+.tabs a[aria-current] {
+  color: var(--ink);
+}
+
+.tabs a[aria-current] {
+  box-shadow: 0 2px 0 var(--ink);
 }
 
 /* Tablas */

@@ -5,6 +5,7 @@ import type {
   GameStats,
   GameStatus,
   GameSummary,
+  HeadToHeadStats,
   ListGamesOptions,
   ProviderStats,
   ListGamesResult,
@@ -13,6 +14,7 @@ import type {
   Tournament,
   VersusHumans,
 } from '../types.js'
+import { isReady } from '../duels/aiDuel.js'
 import { hasBothPlayers } from '../duels/duel.js'
 import { humanSide } from './gameService.js'
 
@@ -29,6 +31,7 @@ import { humanSide } from './gameService.js'
  *   cuando la partida quizá ya avanzó y un save() pisaría la última jugada.
  * - list(options): historial paginado con filtros, sin las invitaciones que nadie aceptó.
  * - stats(): agregados para la página de estadísticas.
+ * - aiDuelResults(): resultados entre las IAs de dos personas, por id de usuario.
  * - *Tournament(s)(): torneos; listTournaments() da los 50 más recientes primero.
  *
  * Implementaciones: InMemoryGameStore (tests/dev sin DATABASE_URL) y
@@ -41,6 +44,7 @@ export interface GameStore {
   saveAnalysis(id: string, analysis: GameAnalysis): Promise<void>
   list(options?: ListGamesOptions): Promise<ListGamesResult>
   stats(options?: StatsOptions): Promise<GameStats>
+  aiDuelResults(): Promise<HeadToHeadStats[]>
   saveTournament(tournament: Tournament): Promise<void>
   getTournament(id: string): Promise<Tournament | undefined>
   listTournaments(): Promise<Tournament[]>
@@ -98,7 +102,8 @@ export class InMemoryGameStore implements GameStore {
       .filter((g) => (options.providerId ? g.whiteProviderId === options.providerId || g.blackProviderId === options.providerId : true))
       .filter((g) => (options.status ? recordStatus(g) === options.status : true))
       .filter((g) => (options.duels ? Boolean(g.duel) : true))
-      .filter((g) => !g.duel || hasBothPlayers(g.duel))
+      .filter((g) => (options.aiDuels ? Boolean(g.aiDuel) : true))
+      .filter((g) => (!g.duel || hasBothPlayers(g.duel)) && (!g.aiDuel || isReady(g.aiDuel)))
       .filter((g) => (options.tournamentId ? g.tournamentId === options.tournamentId : true))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
@@ -110,7 +115,7 @@ export class InMemoryGameStore implements GameStore {
 
   async stats(options: StatsOptions = {}): Promise<GameStats> {
     const ofMode = [...this.games.values()].filter((g) => !options.mode || g.aiMode === options.mode)
-    const all = ofMode.filter((g) => g.whiteProviderId && g.blackProviderId)
+    const all = ofMode.filter((g) => g.whiteProviderId && g.blackProviderId && !g.aiDuel)
     const finished = all.filter((g) => g.winner !== undefined)
 
     const providers = new Set<string>()
@@ -123,24 +128,9 @@ export class InMemoryGameStore implements GameStore {
       .map((providerId) => providerAggregates(all, providerId))
       .sort((a, b) => b.games - a.games)
 
-    const pairKeys = new Set<string>()
-    const headToHead: GameStats['headToHead'] = []
-    for (const g of finished) {
-      if (!g.whiteProviderId || !g.blackProviderId) continue
-      const key = `${g.whiteProviderId}|${g.blackProviderId}`
-      if (!pairKeys.has(key)) {
-        pairKeys.add(key)
-        headToHead.push({ white: g.whiteProviderId, black: g.blackProviderId, whiteWins: 0, blackWins: 0, draws: 0 })
-      }
-      const row = headToHead.find((h) => h.white === g.whiteProviderId && h.black === g.blackProviderId)!
-      if (g.winner === 'white') row.whiteWins++
-      else if (g.winner === 'black') row.blackWins++
-      else if (g.winner === 'draw') row.draws++
-    }
-
     return {
       byProvider,
-      headToHead,
+      headToHead: headToHead(finished, (g) => [g.whiteProviderId, g.blackProviderId]),
       versusHumans: versusHumans(ofMode),
       totals: {
         games: all.length,
@@ -149,9 +139,29 @@ export class InMemoryGameStore implements GameStore {
       },
     }
   }
+
+  async aiDuelResults(): Promise<HeadToHeadStats[]> {
+    return headToHead([...this.games.values()], (g) => [g.aiDuel?.white?.userId, g.aiDuel?.black?.userId])
+  }
 }
 
 // --- helpers compartibles ---------------------------------------------------
+
+/** Resultados por pareja y color. */
+function headToHead(games: GameRecord[], playersOf: (g: GameRecord) => (string | undefined)[]): HeadToHeadStats[] {
+  const rows = new Map<string, HeadToHeadStats>()
+  for (const g of games) {
+    const [white, black] = playersOf(g)
+    if (!g.winner || !white || !black) continue
+    const key = `${white}|${black}`
+    const row = rows.get(key) ?? { white, black, whiteWins: 0, blackWins: 0, draws: 0 }
+    rows.set(key, row)
+    if (g.winner === 'white') row.whiteWins++
+    else if (g.winner === 'black') row.blackWins++
+    else row.draws++
+  }
+  return [...rows.values()]
+}
 
 export function toSummary(g: GameRecord): GameSummary {
   return {
@@ -166,6 +176,7 @@ export function toSummary(g: GameRecord): GameSummary {
     aiMode: g.aiMode,
     pause: g.pause,
     outcome: g.outcome,
+    players: g.aiDuel?.white && g.aiDuel.black && { white: g.aiDuel.white.alias, black: g.aiDuel.black.alias },
   }
 }
 

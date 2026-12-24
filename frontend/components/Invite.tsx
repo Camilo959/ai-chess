@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { inviteUrl } from "@/lib/seatStorage";
 
-/** El enlace para invitar, mientras falta el rival. */
-export default function Invite({ gameId, invite }: { gameId: string; invite: string }) {
+/** El enlace para invitar, mientras falta el rival. `ai`: jugarán sus IAs, no ellos. */
+export default function Invite({ gameId, invite, ai = false }: { gameId: string; invite: string; ai?: boolean }) {
   const [message, setMessage] = useState("");
-  const url = inviteUrl(gameId, invite);
+  const url = inviteUrl(gameId, invite, ai ? "challenge" : "join");
 
   const copy = async () => {
     try {
@@ -17,7 +17,7 @@ export default function Invite({ gameId, invite }: { gameId: string; invite: str
       setMessage("No se pudo copiar. Selecciona el enlace y cópialo a mano.");
     }
   };
-  const share = () => navigator.share({ title: "Partida de ajedrez", url }).catch(() => {}); // cancelar no es un error
+  const share = () => navigator.share({ title: ai ? "Duelo de IAs al ajedrez" : "Partida de ajedrez", url }).catch(() => {}); // cancelar no es un error
 
   return (
     <section className="invite">
@@ -29,8 +29,9 @@ export default function Invite({ gameId, invite }: { gameId: string; invite: str
         <span role="status">{message}</span>
       </div>
       <p className="muted">
-        Solo vale para una persona, y no necesita cuenta. No cierres esta página: la partida empieza cuando entre y,
-        una vez en juego, quien se desconecte más de 3 minutos pierde.
+        {ai
+          ? "Vale 7 días y para una persona, que elegirá su modelo y su estrategia. Puedes cerrar esta página: las IAs empezarán cuando acepte."
+          : "Solo vale para una persona, y no necesita cuenta. No cierres esta página: la partida empieza cuando entre y, una vez en juego, quien se desconecte más de 3 minutos pierde."}
       </p>
     </section>
   );

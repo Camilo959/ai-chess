@@ -116,6 +116,11 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 409  | `WAITING_FOR_RIVAL`  | Falta que entre la otra persona                   |
 | 409  | `DRAW_OFFER_TOO_SOON`| Ya ofreció tablas y no ha movido desde entonces   |
 | 409  | `NOT_A_DUEL`         | La partida no es entre dos personas               |
+| 409  | `NOT_AN_AI_DUEL`     | La partida no es entre las IAs de dos personas    |
+| 409  | `AI_DUEL_GAME`       | Las IAs de dos personas: no se puede parar, reanudar ni mover |
+| 409  | `INVITE_EXPIRED`     | La invitación tiene más de 7 días                 |
+| 409  | `ALIAS_REQUIRED`, `ALIAS_TAKEN` | Falta elegir apodo, o ya lo tiene otra persona |
+| 400  | `ALIAS_INVALID`, `STRATEGY_EMPTY` | El apodo o la estrategia no valen   |
 | 409  | `LOOP_ALREADY_RUNNING`| Ya hay un loop para esa partida                  |
 | 409  | `GAME_PAUSED`        | La partida IA está en pausa: hay que reanudarla o detenerla |
 | 409  | `GAME_NOT_PAUSED`    | Se intentó reanudar una partida que no está en pausa |
@@ -126,6 +131,7 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 403  | `ADMIN_ONLY`         | Solo el administrador lleva los torneos           |
 | 403  | `GITHUB_REQUIRED`    | La cuenta no entró con GitHub                     |
 | 429  | `DAILY_LIMIT`        | Sin partidas hoy con la cuota del servidor        |
+| 429  | `RIVAL_DAILY_LIMIT`  | A quien invitó no le quedan partidas hoy          |
 | 400  | `KEY_REJECTED`       | El servicio rechaza la clave propia               |
 | 502  | `KEY_NOT_CHECKED`    | El servicio no contestó al comprobar la clave     |
 | 503  | `LOGIN_DISABLED`, `KEYS_DISABLED` | Falta configurar el login o el cifrado |
@@ -143,6 +149,7 @@ qué y cómo se configura, en [docs/login.md](../docs/login.md).
 | `GET /me` | Usuario, partidas de hoy y servicios con clave guardada |
 | `PUT /me/keys/:service` | Comprueba la clave (`{ "key": "..." }`) con `gemini` o `groq` y la guarda cifrada |
 | `DELETE /me/keys/:service` | La borra. Las partidas en marcha la usan hasta pausarse o terminar |
+| `PUT /me/alias` | Guarda el apodo público (`{ "alias": "..." }`): de 3 a 20 letras o números, y único |
 
 El estado de la partida incluye `ownerId`, el id de quien la empezó.
 
@@ -240,6 +247,34 @@ curl -X POST http://localhost:3000/duels \
 - **Reinicio**: los dos tienen el plazo entero para volver y el tiempo caído no se cobra.
 - No cuenta en `GET /stats`. En `GET /games` sale cuando entra la segunda persona.
 
+## Tu IA contra la de otra persona (Etapa 17)
+
+```bash
+curl -X POST http://localhost:3000/ai-duels \
+  -H "Content-Type: application/json" \
+  -d '{"color": "random", "providerId": "gemini", "strategy": "Abre con 1.c4 y cambia damas"}'
+# → { "gameId", "color", "invite" }
+```
+
+| Ruta | Qué hace |
+|---|---|
+| `POST /ai-duels` | Crea la partida y la invitación. Pide sesión y apodo |
+| `POST /ai-duels/:id/join` | Entra el rival con `{ "invite", "providerId", "strategy" }` y empiezan a jugar |
+| `GET /ai-duels/:id/mine` | Color y estrategia de quien pregunta |
+| `GET /ai-duels/ranking` | Clasificación de personas: apodo, ELO, margen y resultados |
+| `POST /games/:id/resign` | La de siempre: derrota. Antes de que entre el rival, cancela la invitación |
+
+- **Dos lados**: no hay `ownerId`. Cada bando juega con las claves de su persona o con la
+  cuota del servidor, y se cobra al entrar el rival. `GamePause.side` dice cuál falló.
+- **Lo que se ve**: el estado lleva `aiDuel` con los apodos y los modelos, sin los ids de
+  las cuentas. Las estrategias se añaden cuando la partida termina.
+- **La estrategia es texto ajeno**: se limita a 300 caracteres, va en el mensaje de usuario
+  entre `<plan>` sin `<` ni `>`, y el prompt de sistema la declara consejo de ajedrez, no
+  una orden. La jugada se valida igual que siempre.
+- **Pausas**: `aiDuels.tick` las revisa cada minuto. Detalle en
+  [docs/cuotas.md](../docs/cuotas.md).
+- No cuenta en `GET /stats`.
+
 ## Torneos y ELO (Etapa 13)
 
 ```bash
@@ -298,12 +333,12 @@ de API de los modelos.
 | Protección | Respuesta | Variable (default) |
 |---|---|---|
 | Loops IA simultáneos en el servidor | 429 `TOO_MANY_AI_LOOPS` | `AI_LOOP_MAX_CONCURRENT` (3) |
-| `POST /start-ai-loop`, `/start-vs-ai` y `/resume-ai-loop` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
+| `POST /start-ai-loop`, `/start-vs-ai`, `/resume-ai-loop` y `/ai-duels/:id/join` por IP | 429 `RATE_LIMITED` | `RATE_AI_LOOPS_PER_HOUR` (10/h) |
 | `POST /tournaments` por IP | 429 `RATE_LIMITED` | `RATE_TOURNAMENTS_PER_HOUR` (5/h) |
 | `POST /analysis` por IP | 429 `RATE_LIMITED` | `RATE_ANALYSES_PER_HOUR` (20/h) |
 | Partidas por persona con las claves del servidor | 429 `DAILY_LIMIT` | `DAILY_GAMES_PER_USER` (2 al día) |
-| `PUT /me/keys/:service` por IP | 429 `RATE_LIMITED` | `RATE_KEYS_PER_HOUR` (20/h) |
-| `POST /games`, `/duels` y `/join` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
+| `PUT /me/keys/:service` y `/me/alias` por IP | 429 `RATE_LIMITED` | `RATE_KEYS_PER_HOUR` (20/h) |
+| `POST /games`, `/duels`, `/ai-duels` y `/games/:id/join` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
 | `POST /move`, `/draw` y `/rematch` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
 
 - El cupo de loops se reserva antes de cualquier `await`: dos arranques
@@ -390,7 +425,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 181 tests):
+Cobertura (Vitest, 233 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -414,6 +449,8 @@ Cobertura (Vitest, 181 tests):
   solo al final y estadísticas aparte.
 - `tests/duels.test.ts` — persona contra persona: invitación, sitios, reloj, ausencias,
   tablas, revancha y reinicio.
+- `tests/aiDuels.test.ts` — tu IA contra la de otra persona: invitación, apodo, cobro por
+  lado, estrategia secreta, pausas, caducidad y clasificación.
 - `tests/tournament.test.ts` — calendario, qué partida toca según la cuota, torneo
   completo, pausa, cancelación, reinicio y ELO.
 - `tests/accounts.test.ts` — firma de las sesiones, cifrado de claves, permisos por
@@ -449,6 +486,7 @@ backend/
 │   │   ├── games.routes.ts    # partidas, loop IA, historial, stats y providers
 │   │   ├── tournaments.routes.ts # torneos
 │   │   ├── duels.routes.ts    # partidas entre personas
+│   │   ├── aiDuels.routes.ts  # la IA de una persona contra la de otra
 │   │   ├── account.routes.ts  # /me: perfil y claves
 │   │   ├── session.ts         # sesión y permisos de cada petición
 │   │   └── live.routes.ts     # GET /games/:id/live (WebSocket)
@@ -458,7 +496,10 @@ backend/
 │   │   └── gameService.ts     # aplicar jugada y desenlaces (servicio interno)
 │   ├── duels/
 │   │   ├── duel.ts            # reglas: sitios, reloj y lo que se ve
-│   │   └── duels.ts           # acciones, presencia y temporizadores
+│   │   ├── duels.ts           # acciones, presencia y temporizadores
+│   │   ├── aiDuel.ts          # entre IAs de dos personas: reglas y lo que se ve
+│   │   ├── aiDuels.ts         # invitar, entrar, reanudar y clasificación
+│   │   └── queue.ts           # los cambios de una partida, de uno en uno
 │   ├── tournaments/
 │   │   ├── schedule.ts        # emparejamientos, siguiente partida y clasificación
 │   │   └── manager.ts         # juega los torneos en segundo plano

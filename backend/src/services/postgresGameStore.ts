@@ -5,6 +5,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 import type { GameStore } from './gameStore.js'
 import { clampLimit } from './gameStore.js'
 import type {
+  AIDuel,
   AIMode,
   Duel,
   GameAnalysis,
@@ -14,6 +15,7 @@ import type {
   GameStats,
   GameStatus,
   GameSummary,
+  HeadToHeadStats,
   ListGamesOptions,
   ListGamesResult,
   MoveReasoning,
@@ -63,7 +65,7 @@ export class PostgresGameStore implements GameStore {
 
   async save(record: GameRecord): Promise<void> {
     await this.sql`
-      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, tournament_id, owner_id, server_quota, pause, duel)
+      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, tournament_id, owner_id, server_quota, pause, duel, ai_duel)
       values (
         ${record.id},
         ${record.createdAt},
@@ -80,7 +82,8 @@ export class PostgresGameStore implements GameStore {
         ${record.ownerId ?? null},
         ${record.serverQuota ?? false},
         ${record.pause ? this.json(record.pause) : null},
-        ${record.duel ? this.json(record.duel) : null}
+        ${record.duel ? this.json(record.duel) : null},
+        ${record.aiDuel ? this.json(record.aiDuel) : null}
       )
       on conflict (id) do update set
         finished_at = excluded.finished_at,
@@ -96,7 +99,8 @@ export class PostgresGameStore implements GameStore {
         owner_id = excluded.owner_id,
         server_quota = excluded.server_quota,
         pause = excluded.pause,
-        duel = excluded.duel
+        duel = excluded.duel,
+        ai_duel = excluded.ai_duel
     `
   }
 
@@ -133,12 +137,15 @@ export class PostgresGameStore implements GameStore {
       and (${status}::text is null or status = ${status})
       and (${tournamentId}::uuid is null or tournament_id = ${tournamentId})
       and (duel is not null or not ${options.duels ?? false}::boolean)
-      and (duel is null or (duel->'white' is not null and duel->'black' is not null))`
+      and (duel is null or (duel->'white' is not null and duel->'black' is not null))
+      and (ai_duel is not null or not ${options.aiDuels ?? false}::boolean)
+      and (ai_duel is null or (ai_duel->'white' is not null and ai_duel->'black' is not null))`
 
     // Sin razonamientos ni análisis: pesan y el historial no los muestra.
     const rows = (await this.sql`
       select id, created_at, finished_at, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, pause,
-             jsonb_array_length(moves) as move_count
+             jsonb_array_length(moves) as move_count,
+             ai_duel->'white'->>'alias' as white_alias, ai_duel->'black'->>'alias' as black_alias
       from games
       where ${matches}
       order by created_at desc
@@ -154,8 +161,9 @@ export class PostgresGameStore implements GameStore {
 
   async stats(options: StatsOptions = {}): Promise<GameStats> {
     const mode = options.mode ?? null
-    // La clasificación solo usa partidas entre IAs: contra personas depende de quién juegue.
-    const betweenAIs = this.sql`white_provider_id is not null and black_provider_id is not null and (${mode}::text is null or ai_mode = ${mode})`
+    // La clasificación solo usa partidas entre IAs: contra una persona, o con la estrategia
+    // de una, el resultado no depende solo del modelo.
+    const betweenAIs = this.sql`ai_duel is null and white_provider_id is not null and black_provider_id is not null and (${mode}::text is null or ai_mode = ${mode})`
 
     // Una fila por (provider, lado); agregamos en JS: pocas filas y queda claro.
     const providerRows = (await this.sql`
@@ -300,6 +308,18 @@ export class PostgresGameStore implements GameStore {
     }
   }
 
+  async aiDuelResults(): Promise<HeadToHeadStats[]> {
+    const rows = await this.sql<HeadToHeadStats[]>`
+      select ai_duel->'white'->>'userId' as white, ai_duel->'black'->>'userId' as black,
+             count(*) filter (where winner = 'white')::int as "whiteWins",
+             count(*) filter (where winner = 'black')::int as "blackWins",
+             count(*) filter (where winner = 'draw')::int as draws
+      from games
+      where winner is not null and ai_duel is not null
+      group by 1, 2`
+    return [...rows]
+  }
+
   async close(): Promise<void> {
     await this.sql.end({ timeout: 5 })
   }
@@ -319,9 +339,12 @@ interface SummaryRow {
   outcome: GameOutcome | null
   ai_mode: AIMode | null
   pause: GamePause | null
+  white_alias: string | null
+  black_alias: string | null
 }
 
-interface GameRow extends Omit<SummaryRow, 'move_count'> {
+interface GameRow extends Omit<SummaryRow, 'move_count' | 'white_alias' | 'black_alias'> {
+  ai_duel: AIDuel | null
   tournament_id: string | null
   duel: Duel | null
   owner_id: string | null
@@ -352,6 +375,7 @@ function rowToRecord(row: GameRow): GameRecord {
     ownerId: row.owner_id ?? undefined,
     serverQuota: row.server_quota || undefined,
     duel: row.duel ?? undefined,
+    aiDuel: row.ai_duel ?? undefined,
     pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
     analysis: row.analysis ?? undefined,
@@ -371,5 +395,6 @@ function rowToSummary(row: SummaryRow): GameSummary {
     aiMode: row.ai_mode ?? undefined,
     pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
+    players: row.white_alias && row.black_alias ? { white: row.white_alias, black: row.black_alias } : undefined,
   }
 }

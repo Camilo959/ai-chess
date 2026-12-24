@@ -10,10 +10,23 @@ const keyBodySchema = {
   additionalProperties: false,
 } as const
 
-/** La cuenta de quien pregunta: su límite de hoy y sus claves de API. */
+const aliasBodySchema = {
+  type: 'object',
+  required: ['alias'],
+  properties: { alias: { type: 'string', minLength: 1, maxLength: 60 } },
+  additionalProperties: false,
+} as const
+
+/** La cuenta de quien pregunta: su apodo, su límite de hoy y sus claves de API. */
 export function buildAccountRoutes(accounts: Accounts, session: Session, limits: RouteLimits | false = false): FastifyPluginAsync {
   return async (app) => {
     app.get('/me', async (request) => accounts.profile(await session(request)))
+
+    app.put<{ Body: { alias: string } }>(
+      '/me/alias',
+      { schema: { body: aliasBodySchema }, config: { rateLimit: limits ? limits.saveKey : (false as const) } },
+      async (request) => accounts.saveAlias(await session(request), request.body.alias),
+    )
 
     app.put<{ Params: { service: string }; Body: { key: string } }>(
       '/me/keys/:service',

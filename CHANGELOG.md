@@ -7,6 +7,26 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 17] — 2026-12-24
+
+### Añadido
+
+- **Tu IA contra la de otra persona**: cada una elige modelo y le escribe una estrategia de
+  hasta 300 caracteres. Juegan solo las IAs. Se invita con un enlace, que caduca a los
+  7 días; las dos personas necesitan sesión.
+- **Cada lado paga lo suyo**: con su clave propia o con una de sus partidas diarias.
+- **La estrategia es secreta** hasta que termina la partida; entonces la ve cualquiera.
+- **Clasificación de personas** por ELO, en `/stats/players`, con un apodo único que elige
+  cada una.
+- **Sin cuota**, la partida espera en pausa y sigue sola. Con 7 días sin jugadas, se cierra
+  sin resultado.
+- Columna `ai_duel` en `games` y tabla `players`. Hay que ejecutar
+  `npx tsx scripts/migrate-db.ts`.
+
+### Cambiado
+
+- El menú "Modelos" pasa a llamarse "Clasificación", con las pestañas Modelos y Personas.
+
 ## [Etapa 16] — 2026-12-23
 
 ### Añadido

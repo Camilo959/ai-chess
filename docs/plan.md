@@ -18,23 +18,20 @@ cosa y hace otra.
 | 14. Login y API keys propias | GitHub; límite diario; claves cifradas; cada partida es de quien la crea | Hecha |
 | 15. Identidad | Nombre, icono, icono de carga, imagen para compartir, banner y README en la raíz | Hecha |
 | 16. Persona contra persona | Enlace de invitación, un dueño por color, reloj opcional, tablas y revancha | Hecha |
-| 17. Tu IA contra la de otra persona | Modelo y estrategia por persona, cada clave solo en su lado, clasificación aparte | Siguiente |
-| 18. Preparar la publicación | Privacidad, condiciones, uso de claves y borrado de cuenta | Pendiente |
+| 17. Tu IA contra la de otra persona | Modelo y estrategia por persona, cada clave solo en su lado, clasificación aparte | Hecha |
+| 18. Preparar la publicación | Privacidad, condiciones, uso de claves y borrado de cuenta | Siguiente |
 | 19. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Más adelante: por ahora, solo en local |
 
 ## Por decidir
 
-- **Etapa 17:** largo máximo de la estrategia y si el rival la ve antes, al final o
-  nunca; qué pasa si solo uno de los dos tiene clave propia.
+- **Etapa 18:** qué se hace con los apodos y las estrategias ofensivos, que son públicos.
+- **Etapa 18:** qué queda de las partidas de quien borra su cuenta: su apodo y su
+  estrategia siguen guardados en ellas.
 
 ## Cosas que no se deben olvidar
 
-- **Etapa 17:** las partidas con IA tienen un solo dueño (`ownerId`), del que salen los
-  permisos, el límite diario y las claves. Harán falta dos, uno por color. Las de la
-  etapa 16 ya los tienen (`duel.white` y `duel.black`), con su invitación.
-- **Etapa 17:** la estrategia la escribe una persona y llega al modelo: hay que
-  limitarla y tratarla como texto ajeno, no como una orden del árbitro.
-- **Etapa 18:** al borrar una cuenta, quitar también su id de `games.duel`.
+- **Etapa 18:** al borrar una cuenta, quitar también su id de `games.duel` y de
+  `games.ai_duel`, y su fila de `players`.
 - **Etapa 19:** añadir el dominio definitivo en la app de GitHub y en Supabase
   (pasos 1 y 3 de [login.md](login.md)).
 - **Etapa 19:** poner el dominio en `NEXT_PUBLIC_SITE_URL` al compilar la web. Sin él, la

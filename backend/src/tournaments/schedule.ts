@@ -1,4 +1,4 @@
-import type { GameSummary, Tournament, TournamentPairing, TournamentStanding } from '../types.js'
+import type { GamePause, GameSummary, Tournament, TournamentPairing, TournamentStanding } from '../types.js'
 
 /**
  * Todos contra todos con el sistema Berger, el de los torneos cerrados: reparte
@@ -37,6 +37,16 @@ export interface RetryDelays {
   minMs: number
 }
 
+export const DEFAULT_DELAYS: RetryDelays = { quotaMs: 60 * 60_000, providerMs: 15 * 60_000, minMs: 60_000 }
+
+/** Cuándo volver a intentar una partida en pausa. Si nadie falló, ya. */
+export function retryTime(pause: GamePause, delays: RetryDelays): number {
+  const since = Date.parse(pause.at)
+  if (pause.retryAt) return Math.max(Date.parse(pause.retryAt), since + delays.minMs)
+  if (pause.reason === 'QUOTA') return since + delays.quotaMs
+  return pause.reason === 'PROVIDER' ? since + delays.providerMs : since
+}
+
 export type NextStep = { kind: 'play'; pairing: TournamentPairing } | { kind: 'wait'; until: number } | { kind: 'done' }
 
 /**
@@ -52,11 +62,7 @@ export function nextStep(tournament: Tournament, games: Map<string, GameSummary>
   for (const p of open) {
     const pause = gameOf(p)?.pause
     if (!pause?.providerId) continue
-    const since = Date.parse(pause.at)
-    const until = pause.retryAt
-      ? Math.max(Date.parse(pause.retryAt), since + delays.minMs)
-      : since + (pause.reason === 'QUOTA' ? delays.quotaMs : delays.providerMs)
-    availableAt.set(pause.providerId, Math.max(until, availableAt.get(pause.providerId) ?? 0))
+    availableAt.set(pause.providerId, Math.max(retryTime(pause, delays), availableAt.get(pause.providerId) ?? 0))
   }
 
   let until = Infinity

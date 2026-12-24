@@ -13,6 +13,9 @@ Datos de diciembre de 2026, plan gratuito.
 Tiempos y tokens medidos en aperturas, con 3 o 4 jugadas por modelo: son
 orientativos y suben según avanza la partida.
 
+Con una estrategia escrita por una persona, cada petición lleva unos 540 a 760 tokens de
+entrada en la apertura.
+
 - **Groq** cuenta por modelo y recupera la cuota poco a poco: una petición cada
   14 min 24 s. También limita a 8.000 tokens por minuto y 200.000 al día.
   [Tabla oficial](https://console.groq.com/docs/rate-limits).
@@ -45,3 +48,9 @@ demás. Vuelve a intentarlo cuando indica el proveedor; si no lo dice, al cabo d
 
 Una liga de 5 modelos a ida y vuelta son 20 partidas, 8 por modelo: unos 8 días con
 Groq si duran 60 jugadas, menos si Stockfish las decide antes.
+
+## Tu IA contra la de otra persona
+
+El backend revisa cada minuto las partidas en pausa y reanuda las que ya pueden seguir,
+con las mismas esperas que un torneo y empezando por la que más tiempo lleva parada. Con
+7 días sin jugadas, la cierra sin resultado.

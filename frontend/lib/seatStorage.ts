@@ -34,7 +34,19 @@ export function saveSeat(gameId: string, seat: Seat): void {
   }
 }
 
-export function inviteUrl(gameId: string, invite: string): string {
+/** `page`: "join" para jugar en persona, "challenge" para enfrentar a las IAs. */
+export function inviteUrl(gameId: string, invite: string, page: "join" | "challenge"): string {
   // Tras la almohadilla: el navegador no la manda a ningún servidor.
-  return `${window.location.origin}/game/${gameId}/join#${invite}`;
+  return `${window.location.origin}/game/${gameId}/${page}#${invite}`;
+}
+
+/** Guarda la clave del enlace en esta pestaña: entrar con GitHub vuelve a la página sin ella. */
+export function keepInvite(gameId: string, fromLink: string): string {
+  const name = `ai-chess:invitacion:${gameId}`;
+  try {
+    if (fromLink) sessionStorage.setItem(name, fromLink);
+    return fromLink || (sessionStorage.getItem(name) ?? "");
+  } catch {
+    return fromLink;
+  }
 }

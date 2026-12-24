@@ -16,6 +16,7 @@ import type { GameStore } from '../services/gameStore.js'
 import type { AIMode, GameState, GameStatus } from '../types.js'
 import type { GamePublisher } from '../realtime/gameHub.js'
 import type { RouteLimit, RouteLimits } from '../rateLimits.js'
+import type { AIDuels } from '../duels/aiDuels.js'
 import type { Duels } from '../duels/duels.js'
 import { seatClaim } from './duels.routes.js'
 import { assertOwner, type Session } from './session.js'
@@ -75,6 +76,11 @@ function tournamentGame(reply: FastifyReply, id: string) {
   return reply.code(409).send({ error: 'TOURNAMENT_GAME', message: `Game "${id}" belongs to a tournament. Pause or cancel the tournament.` })
 }
 
+/** Juegan solo las IAs, y tras una pausa sigue sola: pararla libraría de la derrota a quien pierde. */
+function aiDuelGame(reply: FastifyReply, id: string) {
+  return reply.code(409).send({ error: 'AI_DUEL_GAME', message: `Game "${id}" is played by the AIs of two people. They can only resign.` })
+}
+
 function gameNotFound(reply: FastifyReply, id: string) {
   return reply.code(404).send({
     error: 'GAME_NOT_FOUND',
@@ -100,6 +106,7 @@ export function buildGameRoutes(
   publisher: GamePublisher,
   session: Session,
   duels: Duels,
+  aiDuels: AIDuels,
   limits: RouteLimits | false = false,
   analyst?: Analyst,
 ): FastifyPluginAsync {
@@ -125,6 +132,7 @@ export function buildGameRoutes(
         const { id } = request.params
         const record = await store.get(id)
         if (!record) return gameNotFound(reply, id)
+        if (record.aiDuel) return aiDuelGame(reply, id)
         // Sin IA mueve cualquiera; con ella, solo quien creó la partida.
         if (record.whiteProviderId || record.blackProviderId) assertOwner(record, await session(request))
         if (record.pause) return gamePaused(reply, id)
@@ -201,13 +209,17 @@ export function buildGameRoutes(
       },
     )
 
-    /** Se rinde una persona, contra una IA o contra otra persona. */
+    /** Se rinde una persona: contra una IA, contra otra persona o en nombre de su IA. */
     app.post<{ Params: { id: string } }>('/games/:id/resign', async (request, reply) => {
       const { id } = request.params
       const record = await store.get(id)
       if (!record) return gameNotFound(reply, id)
       if (record.duel) {
         await duels.resign(id, await seatClaim(request, session))
+        return reply.send({ resigned: true })
+      }
+      if (record.aiDuel) {
+        await aiDuels.resign(id, (await session(request)).id)
         return reply.send({ resigned: true })
       }
       assertOwner(record, await session(request))
@@ -224,6 +236,7 @@ export function buildGameRoutes(
         const record = await store.get(id)
         if (!record) return gameNotFound(reply, id)
         if (record.tournamentId) return tournamentGame(reply, id)
+        if (record.aiDuel) return aiDuelGame(reply, id)
         assertOwner(record, await session(request))
         const result = await orchestrator.resume(id)
         if (!result.ok) {
@@ -239,6 +252,7 @@ export function buildGameRoutes(
       const record = await store.get(id)
       if (!record) return gameNotFound(reply, id)
       if (record.tournamentId) return tournamentGame(reply, id)
+      if (record.aiDuel) return aiDuelGame(reply, id)
       assertOwner(record, await session(request))
       const stopped = orchestrator.stop(id) || (await orchestrator.abandonPaused(id))
       return reply.send({ stopped })

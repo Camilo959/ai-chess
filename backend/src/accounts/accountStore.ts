@@ -14,6 +14,7 @@ export interface StoredKey {
  * - claimGame(userId, day, limit): cuenta una partida con la cuota del servidor.
  *   false, sin contarla, si ya llegó al límite.
  * - returnGame(userId, day): deshace claimGame si la partida no llegó a empezar.
+ * - saveAlias(userId, alias): false si lo tiene otra persona, sin mirar mayúsculas.
  */
 export interface AccountStore {
   githubLogin(userId: string): Promise<string | undefined>
@@ -23,6 +24,9 @@ export interface AccountStore {
   gamesOn(userId: string, day: string): Promise<number>
   claimGame(userId: string, day: string, limit: number): Promise<boolean>
   returnGame(userId: string, day: string): Promise<void>
+  alias(userId: string): Promise<string | undefined>
+  aliases(userIds: string[]): Promise<Map<string, string>>
+  saveAlias(userId: string, alias: string): Promise<boolean>
 }
 
 export class PostgresAccountStore implements AccountStore {
@@ -69,12 +73,35 @@ export class PostgresAccountStore implements AccountStore {
   async returnGame(userId: string, day: string): Promise<void> {
     await this.sql`update daily_games set games = games - 1 where user_id = ${userId} and day = ${day} and games > 0`
   }
+
+  async alias(userId: string): Promise<string | undefined> {
+    return (await this.aliases([userId])).get(userId)
+  }
+
+  async aliases(userIds: string[]): Promise<Map<string, string>> {
+    if (!userIds.length) return new Map()
+    const rows = await this.sql<{ user_id: string; alias: string }[]>`select user_id, alias from players where user_id in ${this.sql(userIds)}`
+    return new Map(rows.map((r) => [r.user_id, r.alias]))
+  }
+
+  async saveAlias(userId: string, alias: string): Promise<boolean> {
+    try {
+      await this.sql`
+        insert into players (user_id, alias) values (${userId}, ${alias})
+        on conflict (user_id) do update set alias = excluded.alias`
+      return true
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') return false // índice único: es de otra persona
+      throw err
+    }
+  }
 }
 
 /** Para los tests. */
 export class InMemoryAccountStore implements AccountStore {
   private readonly saved = new Map<string, Map<string, StoredKey>>()
   private readonly games = new Map<string, number>()
+  private readonly names = new Map<string, string>()
 
   /** `logins`: id de usuario → usuario de GitHub. */
   constructor(private readonly logins: Record<string, string> = {}) {}
@@ -109,5 +136,19 @@ export class InMemoryAccountStore implements AccountStore {
 
   async returnGame(userId: string, day: string): Promise<void> {
     this.games.set(`${userId} ${day}`, Math.max(0, (await this.gamesOn(userId, day)) - 1))
+  }
+
+  async alias(userId: string): Promise<string | undefined> {
+    return this.names.get(userId)
+  }
+
+  async aliases(userIds: string[]): Promise<Map<string, string>> {
+    return new Map([...this.names].filter(([id]) => userIds.includes(id)))
+  }
+
+  async saveAlias(userId: string, alias: string): Promise<boolean> {
+    if ([...this.names].some(([id, name]) => id !== userId && name.toLowerCase() === alias.toLowerCase())) return false
+    this.names.set(userId, alias)
+    return true
   }
 }

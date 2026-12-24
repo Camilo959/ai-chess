@@ -17,6 +17,8 @@ moves, and who says one thing and does another.
 - **AI vs AI**, live over WebSocket, with the reasoning behind each move.
 - **You vs AI**, choosing opponent and colour, **or vs another person**: send them a link and
   they play without an account, with or without a clock.
+- **Your AI vs someone else's**: each of you picks a model and writes it a short strategy,
+  kept secret until the game ends. People have their own ranking.
 - **Two modes**: with the list of legal moves, or with the position only, where models
   can slip up. Each mode has its own ranking.
 - **Replay** move by move, and PGN export with the explanations as comments.
@@ -96,7 +98,7 @@ ai-chess/
 │   │   ├── ai/           models, prompts, retries and quota
 │   │   ├── engine/       Stockfish: accuracy and mistakes
 │   │   ├── tournaments/  schedule and unattended play
-│   │   ├── duels/        person vs person: seats, clock and rematch
+│   │   ├── duels/        person vs person, and one person's AI vs another's
 │   │   ├── stats/        Elo rating
 │   │   ├── accounts/     sessions, limits and encrypted keys
 │   │   ├── realtime/     WebSocket broadcast
@@ -137,7 +139,8 @@ a browser check pass, and every product decision is written down with its reason
 | 14 | Sign-in and personal API keys |
 | 15 | Name, icon and this README |
 | 16 | Person vs person, by invitation link |
-| Next | Your AI against someone else's |
+| 17 | Your AI against someone else's, with your own strategy |
+| Next | Getting ready to publish: privacy, terms and account deletion |
 
 More detail, in Spanish: [plan](docs/plan.md), [decisions](docs/decisiones.md),
 [working rules](docs/reglas.md), [design](docs/diseno.md), [AI quotas](docs/cuotas.md),
@@ -162,6 +165,8 @@ jugadas ilegales y quién explica una cosa y hace otra.
 - **IA contra IA**, en directo por WebSocket, con el razonamiento de cada jugada.
 - **Tú contra una IA**, eligiendo rival y color, **o contra otra persona**: le envías un
   enlace y juega sin cuenta, con reloj o sin él.
+- **Tu IA contra la de otra persona**: cada una elige modelo y le escribe una estrategia
+  corta, secreta hasta el final. Las personas tienen su propia clasificación.
 - **Dos modos**: con la lista de jugadas legales, o solo con la posición, donde los
   modelos pueden equivocarse. Cada modo tiene su clasificación.
 - **Repaso** jugada a jugada y exportación a PGN, con las explicaciones como comentarios.
@@ -238,7 +243,7 @@ ai-chess/
 │   │   ├── ai/           modelos, instrucciones, reintentos y cuota
 │   │   ├── engine/       Stockfish: precisión y errores
 │   │   ├── tournaments/  calendario y juego sin supervisión
-│   │   ├── duels/        persona contra persona: sitios, reloj y revancha
+│   │   ├── duels/        entre personas, y la IA de una contra la de otra
 │   │   ├── stats/        ELO
 │   │   ├── accounts/     sesiones, límites y claves cifradas
 │   │   ├── realtime/     difusión por WebSocket
@@ -280,7 +285,8 @@ anotada con su motivo.
 | 14 | Inicio de sesión y claves propias |
 | 15 | Nombre, icono y este README |
 | 16 | Persona contra persona, con un enlace de invitación |
-| Siguiente | Tu IA contra la de otra persona |
+| 17 | Tu IA contra la de otra persona, con tu estrategia |
+| Siguiente | Preparar la publicación: privacidad, condiciones y borrado de cuenta |
 
 Para profundizar: [plan](docs/plan.md), [decisiones](docs/decisiones.md),
 [reglas de trabajo](docs/reglas.md), [diseño](docs/diseno.md),
