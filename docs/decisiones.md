@@ -3,6 +3,30 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-24 — Tu IA contra la de otra persona (Etapa 17)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Quién paga | Cada lado por separado: con su clave, o con una de sus 2 partidas diarias | Nadie gasta la clave ni la cuota de otra persona |
+| Cuándo se cobra | Al entrar el rival. Si la partida no puede empezar, no se cobra y la invitación sigue valiendo | Una invitación sin aceptar no gasta nada |
+| Cuenta | La necesitan las dos | Gasta cuota, y el resultado cuenta para la clasificación |
+| Estrategia | Hasta 300 caracteres, y no se cambia una vez empezada | Va en cada petición: más larga, más tokens |
+| Quién la ve | Al terminar, cualquiera; antes, solo quien la escribió | Verla antes daría ventaja. Los comentarios de la IA pueden dar pistas |
+| Modelo del rival | Se ve antes de elegir y se puede repetir | Así lo que se compara es la estrategia |
+| Jugadas legales | Siempre con la lista | Se comparan estrategias, no quién conoce las reglas |
+| Clasificación | De personas, por ELO; no cuenta en la de los modelos | La estrategia cambia el resultado |
+| Nombre público | Un apodo de 3 a 20 letras o números, único sin mirar mayúsculas | No publicar el usuario de GitHub |
+| Si cambia el apodo | La clasificación usa el nuevo; las partidas ya jugadas conservan el anterior | |
+| Sin cuota | Pausa, y sigue sola cuando vuelve | Como los torneos |
+| Partida parada | A los 7 días de la última jugada se cierra sin resultado | |
+| Invitación | De un solo uso; caduca a los 7 días | |
+| Durante la partida | Solo se puede rendir, y es derrota. Ni el administrador la para | Nadie elige el momento de detenerla |
+| Revancha | No hay | Cada partida gasta cuota de las dos personas |
+
+Límite conocido: quien va perdiendo puede anular su clave en el proveedor sin borrarla de
+la web y dejar que la partida caduque sin resultado. Si la borra de la web, sigue con la
+cuota del servidor.
+
 ## 2026-12-23 — Persona contra persona (Etapa 16)
 
 | Tema | Decisión | Motivo |

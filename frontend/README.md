@@ -1,7 +1,8 @@
 # AI Chess — Frontend
 
 Interfaz de AI Chess: lanza partidas entre modelos de IA, míralas en vivo,
-juega contra uno de ellos o contra otra persona y consulta el historial y las estadísticas. El
+juega contra uno de ellos o contra otra persona, enfrenta tu IA a la suya y consulta el
+historial y las clasificaciones. El
 backend (`../backend`) es el árbitro y la única fuente de verdad.
 
 ## Requisitos
@@ -52,7 +53,7 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
 ## Rutas
 
 - **`/`** — elige quién lleva cada color: un modelo, "Tú" u "Otra persona". Con "Tú"
-  en los dos, se mueven las piezas de ambos.
+  en los dos, se mueven las piezas de ambos. También se prepara aquí tu IA contra la de otra persona.
 - **`/game/[id]`** — vista de juego: se mueve tocando la pieza y el destino,
   arrastrando o escribiendo la jugada. Se ve al instante; si el árbitro la
   rechaza o falla la red, se deshace.
@@ -60,13 +61,16 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
   puede entrar a mitad de partida.
 - **`/game/[id]/join#clave`** — invitación a una partida entre personas. La clave va tras
   la almohadilla para que el navegador no la mande al servidor con la página.
+- **`/game/[id]/challenge#clave`** — invitación a enfrentar tu IA a la de otra persona:
+  se elige modelo y estrategia.
 - **`/games`** — historial con filtros por modelo y estado, y paginación.
 - **`/tournaments`** — todos los torneos y, para el administrador, empezar otro.
 - **`/tournaments/[id]`** — clasificación en tabla cruzada, partidas y, para el
   administrador, botones para pausarlo o cancelarlo. Se actualiza cada 5 s mientras está en marcha.
-- **`/account`** — partidas de hoy, claves propias y cerrar sesión.
+- **`/account`** — partidas de hoy, apodo, claves propias y cerrar sesión.
 - **`/stats`** — ELO y resultados por modelo, enfrentamientos directos y, aparte,
   partidas contra personas.
+- **`/stats/players`** — clasificación de personas, por los resultados de sus IAs.
 
 ## Cómo funciona el tiempo real
 
@@ -94,6 +98,14 @@ escucha. Las jugadas siempre entran por REST.
 - Entre personas se pinta cualquier mensaje con la misma versión: tablas, relojes y
   ausencias cambian sin que nadie mueva.
 - `components/Countdown.tsx` cuenta desde lo que quedaba al llegar el mensaje.
+
+## Tu IA contra la de otra persona
+
+- `components/AIPlan.tsx` es el formulario de la estrategia (y del apodo, si falta), igual
+  para quien invita y para quien acepta. `lib/useAIPlan.ts` lleva su estado.
+- La invitación se guarda en `sessionStorage` mientras se inicia sesión: al volver de
+  GitHub, la dirección ya no lleva la clave.
+- `components/Strategies.tsx` muestra la tuya durante la partida y las dos al terminar.
 
 ## Sesión
 
@@ -141,10 +153,12 @@ frontend/
 │   ├── game/[id]/page.tsx      # jugar
 │   ├── game/[id]/watch/page.tsx# espectador (solo lectura)
 │   ├── game/[id]/join/page.tsx # aceptar una invitación
+│   ├── game/[id]/challenge/page.tsx # aceptar un reto entre IAs
 │   ├── games/page.tsx          # historial
 │   ├── tournaments/page.tsx    # torneos y formulario
 │   ├── tournaments/[id]/page.tsx # un torneo
 │   ├── stats/page.tsx          # estadísticas
+│   ├── stats/players/page.tsx  # clasificación de personas
 │   ├── account/page.tsx        # cuenta y claves propias
 │   ├── icon.svg, favicon.ico, apple-icon.png # icono
 │   ├── opengraph-image.png     # imagen para compartir
@@ -153,6 +167,11 @@ frontend/
 │   ├── GameView.tsx            # partida: jugador y espectador
 │   ├── JoinView.tsx            # lo que ve quien recibe la invitación
 │   ├── Invite.tsx              # el enlace para invitar
+│   ├── ChallengeView.tsx       # lo que ve quien recibe un reto entre IAs
+│   ├── AIPlan.tsx              # estrategia y apodo
+│   ├── Strategies.tsx          # las estrategias, en la partida
+│   ├── DailyGames.tsx          # partidas que quedan hoy
+│   ├── RankingTabs.tsx         # pestañas Modelos y Personas
 │   ├── DuelNotices.tsx         # desconexiones y ofertas de tablas
 │   ├── Countdown.tsx           # relojes
 │   ├── ScoreSheet.tsx          # planilla de jugadas
@@ -174,6 +193,7 @@ frontend/
     ├── seatStorage.ts, seats.ts # qué color lleva quien usa la web
     ├── position.ts             # posición, destinos legales e identidad de piezas
     ├── useGame.ts              # sincronización de una partida
+    ├── useAIPlan.ts            # estado del formulario de estrategia
     ├── useTournament.ts        # un torneo, al día
     ├── useReplay.ts            # jugada que se ve y notas anteriores
     └── useProviders.ts         # nombres de los modelos
