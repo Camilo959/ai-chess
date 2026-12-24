@@ -5,8 +5,11 @@
  * por defecto apunta al backend local.
  */
 import { sessionToken } from "./auth";
+import { readSeat } from "./seatStorage";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
+
+export type Side = "white" | "black";
 
 export type GameStatus =
   | "ACTIVE"
@@ -18,6 +21,9 @@ export type GameStatus =
   | "ABORTED"
   | "ADJUDICATED"
   | "RESIGNED"
+  | "TIMEOUT"
+  | "ABANDONED"
+  | "AGREED"
   | "PAUSED";
 
 /** guided: las IAs reciben la lista de jugadas legales. unguided: no. */
@@ -57,9 +63,9 @@ export interface MoveNote {
 
 /** Desenlace que no se decide sobre el tablero. */
 export interface GameOutcome {
-  kind: "FORFEIT" | "ABORTED" | "ADJUDICATED" | "RESIGNED";
+  kind: "FORFEIT" | "ABORTED" | "ADJUDICATED" | "RESIGNED" | "TIMEOUT" | "ABANDONED" | "AGREED";
   loser?: "white" | "black";
-  /** En ADJUDICATED: lo que decidió Stockfish y por qué regla. */
+  /** En ADJUDICATED, lo que decidió Stockfish y por qué regla. "draw" en AGREED y en un TIMEOUT sin perdedor. */
   winner?: "white" | "black" | "draw";
   rule?: "ADVANTAGE" | "MOVE_LIMIT";
   reason: string;
@@ -98,6 +104,30 @@ export interface GameAnalysis {
   black: SideAnalysis;
 }
 
+export interface DuelClock {
+  initialMs: number;
+  incrementMs: number;
+  /** Lo que quedaba a cada bando al enviarse el estado. */
+  white: number;
+  black: number;
+  running: boolean;
+}
+
+/** Partida entre dos personas, sin IA. */
+export interface DuelState {
+  /** Ya están las dos personas. */
+  ready: boolean;
+  /** Color libre mientras falta el rival. */
+  openSide?: Side;
+  clock?: DuelClock;
+  /** Milisegundos que le quedan a quien se ha desconectado antes de perder. */
+  absent?: Partial<Record<Side, number>>;
+  drawOffer?: Side;
+  rematchBy?: Side;
+  /** La partida que salió de la revancha. */
+  rematchId?: string;
+}
+
 /** Estado de la partida que devuelve el backend (subconjunto que usa la UI). */
 export interface GameState {
   id: string;
@@ -122,6 +152,7 @@ export interface GameState {
   pause?: GamePause;
   lastNote?: MoveNote;
   analysis?: GameAnalysis;
+  duel?: DuelState;
   /** Hay una IA pensando su jugada. */
   aiLoopRunning?: boolean;
   aiWait?: AIWait;
@@ -310,6 +341,18 @@ async function signed<T>(path: string, init: RequestInit = {}): Promise<T> {
   return request<T>(path, { ...init, headers });
 }
 
+/** Petición sobre una partida que juega quien usa la web: con la clave de su sitio o con su sesión. */
+function asPlayer<T>(gameId: string, action: string, body?: object): Promise<T> {
+  const key = readSeat(gameId)?.key;
+  const headers = new Headers(body && { "Content-Type": "application/json" });
+  if (key) headers.set("X-Seat", key);
+  return (key ? request<T> : signed<T>)(`/games/${encodeURIComponent(gameId)}/${action}`, {
+    method: "POST",
+    headers,
+    body: body && JSON.stringify(body),
+  });
+}
+
 /** Errores del backend con texto para el usuario en vez del mensaje técnico. */
 const FRIENDLY_ERRORS: Record<string, string> = {
   GAME_NOT_FOUND: "Esta partida no existe o se borró.",
@@ -317,7 +360,14 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   GAME_ALREADY_OVER: "La partida ya terminó.",
   ANALYSIS_UNAVAILABLE: "Este servidor no tiene Stockfish activado.",
   AI_LOOP_IN_PROGRESS: "Le toca a la IA. Espera a que mueva.",
-  NOT_YOUR_TURN: "Le toca a la IA. Espera a que mueva.",
+  NOT_YOUR_TURN: "Aún no es tu turno.",
+  NOT_YOUR_SEAT: "Solo quienes juegan esta partida pueden hacer eso.",
+  WAITING_FOR_RIVAL: "Tu rival aún no ha entrado.",
+  INVITE_USED: "Otra persona ya aceptó esta invitación.",
+  INVITE_CANCELLED: "Quien envió esta invitación la canceló.",
+  INVITE_INVALID: "El enlace no es válido. Pide que te lo envíen otra vez, entero.",
+  OWN_INVITATION: "Esta invitación es tuya. Envíasela a otra persona.",
+  DRAW_OFFER_TOO_SOON: "Ya ofreciste tablas. Haz otra jugada antes de volver a ofrecerlas.",
   CANNOT_RESIGN: "La partida ya terminó.",
   GAME_ALREADY_STARTED: "Esta partida ya tiene jugadores.",
   TOURNAMENT_NOT_FOUND: "Este torneo no existe o se borró.",
@@ -396,11 +446,7 @@ export async function getPgn(id: string): Promise<string> {
 }
 
 export function sendMove(id: string, move: string): Promise<GameState> {
-  return signed<GameState>(`/games/${encodeURIComponent(id)}/move`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ move }),
-  });
+  return asPlayer<GameState>(id, "move", { move });
 }
 
 export function listGames(
@@ -451,7 +497,44 @@ export function startVersusAI(
 }
 
 export function resignGame(gameId: string): Promise<{ resigned: boolean }> {
-  return signed<{ resigned: boolean }>(`/games/${encodeURIComponent(gameId)}/resign`, { method: "POST" });
+  return asPlayer<{ resigned: boolean }>(gameId, "resign");
+}
+
+export type ClockId = "5+0" | "10+0" | "15+10";
+
+/** Crea una partida entre personas. Las claves solo se dan aquí: hay que guardarlas. */
+export function createDuel(
+  color: Side | "random",
+  clock?: ClockId,
+): Promise<{ gameId: string; color: Side; seat: string; invite: string }> {
+  return signed("/duels", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ color, clock }),
+  });
+}
+
+/** Acepta una invitación. Con sesión, el sitio queda también en la cuenta. */
+export function joinDuel(gameId: string, invite: string): Promise<{ color: Side; seat: string }> {
+  return signed(`/games/${encodeURIComponent(gameId)}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ invite }),
+  });
+}
+
+/** Qué color lleva la cuenta de quien pregunta. */
+export function getSeat(gameId: string): Promise<{ color: Side }> {
+  return signed(`/games/${encodeURIComponent(gameId)}/seat`);
+}
+
+/** `agree`: ofrece tablas o acepta las del rival. Sin él, las rechaza. */
+export function answerDraw(gameId: string, agree: boolean): Promise<unknown> {
+  return asPlayer(gameId, "draw", { agree });
+}
+
+export function askRematch(gameId: string): Promise<unknown> {
+  return asPlayer(gameId, "rematch");
 }
 
 export function listTournaments(): Promise<{ tournaments: Tournament[] }> {

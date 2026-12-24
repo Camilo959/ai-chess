@@ -10,5 +10,5 @@ import GameView from "@/components/GameView";
  */
 export default function WatchGamePage() {
   const { id } = useParams<{ id: string }>();
-  return <GameView gameId={id} readOnly />;
+  return <GameView key={id} gameId={id} readOnly />;
 }
