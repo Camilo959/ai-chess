@@ -7,6 +7,24 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 16] — 2026-12-23
+
+### Añadido
+
+- **Persona contra persona**, sin IA y sin gastar cuota: quien crea la partida elige color
+  (o lo sortea) y envía un enlace. Nadie necesita cuenta.
+- **Reloj opcional**: 5, 10 o 15 minutos más 10 segundos por jugada. Lo lleva el servidor.
+- **Desconexiones**: el rival ve la cuenta atrás y gana si no se vuelve en 3 minutos.
+- **Tablas de acuerdo y revancha** con los colores cambiados.
+- Tres finales nuevos: `TIMEOUT`, `ABANDONED` y `AGREED`. El PGN incluye el control de
+  tiempo.
+- Columna `duel` en la tabla `games`. Hay que ejecutar `npx tsx scripts/migrate-db.ts`.
+
+### Cambiado
+
+- La portada también ofrece jugar contra otra persona.
+- Una partida movida a dos colores termina con "Ganan blancas", no "Gana Blancas".
+
 ## [Etapa 15] — 2026-12-23
 
 ### Añadido

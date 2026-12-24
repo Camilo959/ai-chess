@@ -1,4 +1,4 @@
-import type { GameRecord, PositionEval } from '../types.js'
+import type { DuelClock, GameRecord, PositionEval } from '../types.js'
 import { replayGame } from './gameState.js'
 
 const RESULT = { white: '1-0', black: '0-1', draw: '1/2-1/2' } as const
@@ -9,8 +9,15 @@ const MODE = { guided: 'con lista de jugadas', unguided: 'sin lista de jugadas' 
 function termination(record: GameRecord): string {
   if (record.outcome?.kind === 'FORFEIT') return 'rules infraction'
   if (record.outcome?.kind === 'ADJUDICATED') return 'adjudication'
-  if (record.outcome?.kind === 'ABORTED') return 'abandoned'
+  if (record.outcome?.kind === 'TIMEOUT') return 'time forfeit'
+  if (record.outcome?.kind === 'ABORTED' || record.outcome?.kind === 'ABANDONED') return 'abandoned'
   return record.winner ? 'normal' : 'unterminated'
+}
+
+/** Segundos de cada bando y, si lo hay, lo que se suma por jugada. '-': sin reloj. */
+function timeControl(clock: DuelClock | undefined): string {
+  if (!clock) return '-'
+  return `${clock.initialMs / 1000}${clock.incrementMs ? `+${clock.incrementMs / 1000}` : ''}`
 }
 
 /** Las llaves abren y cierran comentarios en PGN: dentro de uno no pueden aparecer. */
@@ -50,6 +57,7 @@ export function exportPgn(record: GameRecord, nameOf: (providerId: string | unde
     UTCDate: date.replaceAll('-', '.'),
     UTCTime: time,
     Termination: termination(record),
+    ...(record.duel && { TimeControl: timeControl(record.duel.clock) }),
   }
   for (const [key, value] of Object.entries(headers)) game.setHeader(key, value.replaceAll('"', "'"))
   return `${game.pgn()}\n`

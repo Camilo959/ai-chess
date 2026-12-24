@@ -1,7 +1,7 @@
 # AI Chess — Frontend
 
 Interfaz de AI Chess: lanza partidas entre modelos de IA, míralas en vivo,
-juega contra uno de ellos y consulta el historial y las estadísticas. El
+juega contra uno de ellos o contra otra persona y consulta el historial y las estadísticas. El
 backend (`../backend`) es el árbitro y la única fuente de verdad.
 
 ## Requisitos
@@ -30,7 +30,7 @@ Usa el puerto **3001** porque el 3000 lo ocupa el backend.
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | — | Su clave pública |
 
 Se ponen en `.env.local` (copia `.env.example`). Sin las dos de Supabase no aparece
-el inicio de sesión y solo se puede mirar o mover los dos colores a mano. Pasos en
+el inicio de sesión: solo se puede mirar, jugar contra otra persona o mover los dos colores. Pasos en
 [docs/login.md](../docs/login.md).
 
 Ojo: las variables `NEXT_PUBLIC_` se incrustan en el bundle en tiempo de
@@ -51,13 +51,15 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
 
 ## Rutas
 
-- **`/`** — elige quién lleva cada color, un modelo o "Tú", y el modo. Con "Tú"
+- **`/`** — elige quién lleva cada color: un modelo, "Tú" u "Otra persona". Con "Tú"
   en los dos, se mueven las piezas de ambos.
 - **`/game/[id]`** — vista de juego: se mueve tocando la pieza y el destino,
   arrastrando o escribiendo la jugada. Se ve al instante; si el árbitro la
   rechaza o falla la red, se deshace.
 - **`/game/[id]/watch`** — espectador: el mismo tablero, sin mover piezas. Se
   puede entrar a mitad de partida.
+- **`/game/[id]/join#clave`** — invitación a una partida entre personas. La clave va tras
+  la almohadilla para que el navegador no la mande al servidor con la página.
 - **`/games`** — historial con filtros por modelo y estado, y paginación.
 - **`/tournaments`** — todos los torneos y, para el administrador, empezar otro.
 - **`/tournaments/[id]`** — clasificación en tabla cruzada, partidas y, para el
@@ -82,6 +84,16 @@ escucha. Las jugadas siempre entran por REST.
    directo".
 4. Si una IA tiene que esperar cuota, el backend envía `aiWait` y la partida
    muestra hasta qué hora espera.
+
+## Persona contra persona
+
+- `lib/seatStorage.ts` guarda en el navegador el sitio de cada partida: color, clave y, si
+  la creó, el enlace para invitar. `lib/seats.ts` lo busca y, si no está, pregunta al
+  backend por la cuenta.
+- Al abrir el WebSocket, quien juega dice qué sitio ocupa. Así sabe el backend que sigue ahí.
+- Entre personas se pinta cualquier mensaje con la misma versión: tablas, relojes y
+  ausencias cambian sin que nadie mueva.
+- `components/Countdown.tsx` cuenta desde lo que quedaba al llegar el mensaje.
 
 ## Sesión
 
@@ -128,6 +140,7 @@ frontend/
 │   ├── page.tsx                # elegir quién juega y empezar
 │   ├── game/[id]/page.tsx      # jugar
 │   ├── game/[id]/watch/page.tsx# espectador (solo lectura)
+│   ├── game/[id]/join/page.tsx # aceptar una invitación
 │   ├── games/page.tsx          # historial
 │   ├── tournaments/page.tsx    # torneos y formulario
 │   ├── tournaments/[id]/page.tsx # un torneo
@@ -138,6 +151,10 @@ frontend/
 │   └── globals.css             # estilos
 ├── components/
 │   ├── GameView.tsx            # partida: jugador y espectador
+│   ├── JoinView.tsx            # lo que ve quien recibe la invitación
+│   ├── Invite.tsx              # el enlace para invitar
+│   ├── DuelNotices.tsx         # desconexiones y ofertas de tablas
+│   ├── Countdown.tsx           # relojes
 │   ├── ScoreSheet.tsx          # planilla de jugadas
 │   ├── Advantage.tsx           # gráfica de ventaja y opinión de Stockfish
 │   ├── ReplayControls.tsx      # botones para repasar
@@ -154,6 +171,7 @@ frontend/
     ├── auth.ts                 # entrar y salir (Supabase Auth)
     ├── labels.ts               # textos de estados y fechas
     ├── live.ts                 # useGameLive: WebSocket con reconexión
+    ├── seatStorage.ts, seats.ts # qué color lleva quien usa la web
     ├── position.ts             # posición, destinos legales e identidad de piezas
     ├── useGame.ts              # sincronización de una partida
     ├── useTournament.ts        # un torneo, al día

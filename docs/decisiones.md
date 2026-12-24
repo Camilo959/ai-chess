@@ -3,6 +3,24 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-23 — Persona contra persona (Etapa 16)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Cuenta | No hace falta para nadie | No gasta cuota: invitar es solo enviar un enlace |
+| Sitio de cada persona | Una clave en su navegador; con sesión, también su cuenta | Sin cuenta no hay otra forma de saber quién es; con ella, puede seguir en otro dispositivo |
+| Enlace de invitación | Lleva una clave aparte que vale una sola vez | La partida es pública: con solo su dirección, cualquiera ocuparía el sitio |
+| Reloj | Opcional: sin reloj, 5, 10 o 15 minutos más 10 s por jugada | Sirve para jugar con calma y para jugar rápido |
+| Quien se desconecta | Pierde a los 3 minutos | Nadie se queda esperando, y da tiempo a recuperar la conexión |
+| Antes de que muevan las dos | Irse o cancelar no da resultado, y el reloj no corre | Quien invita puede estar aún enviando el enlace |
+| Se cae el servidor | Las dos tienen 3 minutos para volver; si no vuelve nadie, sin resultado | El fallo no es suyo |
+| Tiempo agotado contra un rey solo | Tablas | Con solo el rey no se puede ganar |
+| Color | Lo elige quien crea la partida, o se sortea | |
+| Quién la ve | Cualquiera, y sale en el historial cuando entra el rival | Las invitaciones sin aceptar solo harían ruido |
+| Nombres | "Tú" y "Rival"; para quien mira, "Blancas" y "Negras" | No publicar el usuario de GitHub de nadie sin preguntar |
+| Al terminar | Tablas de acuerdo y revancha con los colores cambiados | |
+| Stockfish | Solo al terminar, como contra una IA | Su valoración sería una pista |
+
 ## 2026-12-23 — Identidad (Etapa 15)
 
 | Tema | Decisión | Motivo |

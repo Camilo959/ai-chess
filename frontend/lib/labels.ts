@@ -1,4 +1,4 @@
-import type { AIMode, GameStatus, GameSummary, MoveQuality, RejectedAttempt, Tournament, TournamentStatus } from "./api";
+import type { AIMode, ClockId, DuelClock, GameStatus, GameSummary, MoveQuality, RejectedAttempt, Side, Tournament, TournamentStatus } from "./api";
 
 export const STATUS_LABEL: Record<GameStatus, string> = {
   ACTIVE: "En juego",
@@ -9,6 +9,9 @@ export const STATUS_LABEL: Record<GameStatus, string> = {
   FORFEIT: "Derrota por jugadas imposibles",
   ADJUDICATED: "Decidida por Stockfish",
   RESIGNED: "Abandono",
+  TIMEOUT: "Tiempo agotado",
+  ABANDONED: "Desconexión",
+  AGREED: "Tablas de acuerdo",
   ABORTED: "Partida detenida",
   PAUSED: "En pausa",
 };
@@ -22,6 +25,20 @@ export const MODE_HELP: Record<AIMode, string> = {
   guided: "Recibe las jugadas legales y elige una.",
   unguided: "Solo ve la posición. Si propone tres jugadas imposibles seguidas, pierde.",
 };
+
+export const SIDE_LABEL: Record<Side, string> = { white: "Blancas", black: "Negras" };
+
+export const CLOCK_LABEL: Record<ClockId, string> = {
+  "5+0": "5 minutos",
+  "10+0": "10 minutos",
+  "15+10": "15 minutos y 10 segundos por jugada",
+};
+
+export function clockLabel(clock: DuelClock | undefined): string {
+  if (!clock) return "Sin reloj";
+  const minutes = `${clock.initialMs / 60_000} minutos`;
+  return clock.incrementMs ? `${minutes} y ${clock.incrementMs / 1000} segundos por jugada` : minutes;
+}
 
 export const TOURNAMENT_LABEL: Record<TournamentStatus, string> = {
   RUNNING: "En marcha",

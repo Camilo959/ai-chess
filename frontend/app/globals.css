@@ -379,7 +379,7 @@ h3 {
 .player {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 0.75rem;
   padding: 0.75rem 0 0.7rem;
@@ -393,6 +393,21 @@ h3 {
   font-size: 1.65rem;
   line-height: 1.1;
   overflow-wrap: anywhere;
+}
+
+.player .clock {
+  grid-area: 1 / 3;
+  font-size: 1.65rem;
+  line-height: 1.1;
+}
+
+.player .clock[data-running] {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Altura fija: el texto cambia en cada turno y no debe mover la planilla. */
@@ -426,6 +441,11 @@ h3 {
 .notice {
   font-weight: 600;
   text-wrap: pretty;
+}
+
+/* Con botones al lado, el aviso va en su propia línea. */
+.actions .notice {
+  flex-basis: 100%;
 }
 
 .notice-check {
@@ -621,8 +641,54 @@ h3 {
   gap: 0.75rem;
 }
 
-.pairing > .plain {
-  align-self: flex-start;
+.pairing-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+}
+
+.modes .modes-extra {
+  margin-top: 0.5rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+
+/* Invitación */
+
+.invite {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.invite label {
+  font-weight: 600;
+}
+
+.invite input {
+  width: 100%;
+  min-width: 0;
+  border-color: var(--line);
+  background: #f4f5f3;
+  text-overflow: ellipsis;
+}
+
+.terms {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
+  padding-block: 1rem;
+  border-block: 1px solid var(--line);
+}
+
+.terms dt {
+  color: var(--ink-2);
+}
+
+.terms dd {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
 }
 
 .modes {

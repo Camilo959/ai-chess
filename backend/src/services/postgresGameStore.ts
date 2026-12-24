@@ -6,6 +6,7 @@ import type { GameStore } from './gameStore.js'
 import { clampLimit } from './gameStore.js'
 import type {
   AIMode,
+  Duel,
   GameAnalysis,
   GameOutcome,
   GamePause,
@@ -62,7 +63,7 @@ export class PostgresGameStore implements GameStore {
 
   async save(record: GameRecord): Promise<void> {
     await this.sql`
-      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, tournament_id, owner_id, server_quota, pause)
+      insert into games (id, created_at, finished_at, moves, move_reasonings, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, tournament_id, owner_id, server_quota, pause, duel)
       values (
         ${record.id},
         ${record.createdAt},
@@ -78,7 +79,8 @@ export class PostgresGameStore implements GameStore {
         ${record.tournamentId ?? null},
         ${record.ownerId ?? null},
         ${record.serverQuota ?? false},
-        ${record.pause ? this.json(record.pause) : null}
+        ${record.pause ? this.json(record.pause) : null},
+        ${record.duel ? this.json(record.duel) : null}
       )
       on conflict (id) do update set
         finished_at = excluded.finished_at,
@@ -93,7 +95,8 @@ export class PostgresGameStore implements GameStore {
         tournament_id = excluded.tournament_id,
         owner_id = excluded.owner_id,
         server_quota = excluded.server_quota,
-        pause = excluded.pause
+        pause = excluded.pause,
+        duel = excluded.duel
     `
   }
 
@@ -128,7 +131,9 @@ export class PostgresGameStore implements GameStore {
     const matches = this.sql`
       (${providerId}::text is null or white_provider_id = ${providerId} or black_provider_id = ${providerId})
       and (${status}::text is null or status = ${status})
-      and (${tournamentId}::uuid is null or tournament_id = ${tournamentId})`
+      and (${tournamentId}::uuid is null or tournament_id = ${tournamentId})
+      and (duel is not null or not ${options.duels ?? false}::boolean)
+      and (duel is null or (duel->'white' is not null and duel->'black' is not null))`
 
     // Sin razonamientos ni análisis: pesan y el historial no los muestra.
     const rows = (await this.sql`
@@ -318,6 +323,7 @@ interface SummaryRow {
 
 interface GameRow extends Omit<SummaryRow, 'move_count'> {
   tournament_id: string | null
+  duel: Duel | null
   owner_id: string | null
   server_quota: boolean
   moves: string[]
@@ -345,6 +351,7 @@ function rowToRecord(row: GameRow): GameRecord {
     tournamentId: row.tournament_id ?? undefined,
     ownerId: row.owner_id ?? undefined,
     serverQuota: row.server_quota || undefined,
+    duel: row.duel ?? undefined,
     pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
     analysis: row.analysis ?? undefined,

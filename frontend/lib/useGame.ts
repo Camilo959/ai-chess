@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getGame, requestAnalysis, resignGame, resumeAILoop, sendMove, stopAILoop, type AIWait, type GameSnapshot } from "./api";
+import { answerDraw, askRematch, getGame, requestAnalysis, resignGame, resumeAILoop, sendMove, stopAILoop, type AIWait, type GameSnapshot } from "./api";
 import type { LiveMessage } from "./live";
 import { toSan } from "./position";
 
@@ -19,13 +19,15 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : "Error
  * - Versión = moveHistory.length del snapshot.
  * - Evento con versión exactamente known+1 → se pinta directamente.
  * - Misma versión con estado distinto → desenlace administrativo o pausa; con más
- *   posiciones analizadas → Stockfish acaba de valorarla.
+ *   posiciones analizadas → Stockfish acaba de valorarla. Entre personas se pinta
+ *   siempre: tablas, reloj y ausencias cambian sin que nadie mueva.
  * - Versión <= known (eco de la propia jugada, snapshot al reconectar) → se ignora.
  * - Salto sospechoso (> known+1, p. ej. tras una reconexión) → se pide
  *   verificación al árbitro con GET /games/:id.
  */
 export function useGame(gameId: string) {
   const [game, setGame] = useState<GameSnapshot | null>(null);
+  const [receivedAt, setReceivedAt] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,6 +42,7 @@ export function useGame(gameId: string) {
   const apply = useCallback((next: GameSnapshot) => {
     knownRef.current = next;
     setGame(next);
+    setReceivedAt(Date.now());
     if (next.aiLoopRunning !== undefined) setLoopRunning(next.aiLoopRunning);
     if (isOver(next)) setLoopRunning(false);
     setWait(next.aiWait ?? null);
@@ -55,10 +58,12 @@ export function useGame(gameId: string) {
     setActionError(null);
     getGame(gameId)
       .then((g) => {
-        if (!stale) apply(g);
+        // El WS pudo adelantarse con un estado más nuevo.
+        const known = knownRef.current;
+        if (!stale && (!known || g.moveHistory.length > known.moveHistory.length)) apply(g);
       })
       .catch((err) => {
-        if (!stale) setLoadError(errorText(err));
+        if (!stale && !knownRef.current) setLoadError(errorText(err));
       });
     return () => {
       stale = true;
@@ -84,13 +89,13 @@ export function useGame(gameId: string) {
       if (!incoming || !Array.isArray(incoming.moveHistory)) return;
       if (incoming.aiLoopRunning !== undefined) setLoopRunning(incoming.aiLoopRunning);
       const known = knownRef.current;
-      if (!known) return; // el GET inicial manda
+      if (!known) return apply(incoming); // llegó antes que el GET inicial
 
       const version = incoming.moveHistory.length;
       const knownVersion = known.moveHistory.length;
       const newEvals = analyzedCount(incoming) > analyzedCount(known);
       if (version === knownVersion && newEvals && isOver(incoming)) setAnalyzing(true);
-      if (version === knownVersion && (incoming.status !== known.status || newEvals)) return apply(incoming);
+      if (version === knownVersion && (incoming.duel || incoming.status !== known.status || newEvals)) return apply(incoming);
       if (version === knownVersion) setWait(incoming.aiWait ?? null);
       if (version <= knownVersion) return;
       if (version === knownVersion + 1) apply(incoming);
@@ -137,25 +142,21 @@ export function useGame(gameId: string) {
     }
   }, [gameId]);
 
-  /** Se rinde contra la IA; el desenlace RESIGNED llega por el WS. */
-  const resign = useCallback(async () => {
+  /** Lo que resulte de estas acciones llega por el WS. */
+  const act = useCallback(async (request: () => Promise<unknown>) => {
     setActionError(null);
     try {
-      await resignGame(gameId);
+      await request();
     } catch (err) {
       setActionError(errorText(err));
     }
-  }, [gameId]);
+  }, []);
+  const resign = useCallback(() => act(() => resignGame(gameId)), [act, gameId]);
+  const draw = useCallback((agree: boolean) => act(() => answerDraw(gameId, agree)), [act, gameId]);
+  const rematch = useCallback(() => act(() => askRematch(gameId)), [act, gameId]);
 
   /** Reanuda la partida en pausa; el nuevo estado llega por el WS. */
-  const resume = useCallback(async () => {
-    setActionError(null);
-    try {
-      await resumeAILoop(gameId);
-    } catch (err) {
-      setActionError(errorText(err));
-    }
-  }, [gameId]);
+  const resume = useCallback(() => act(() => resumeAILoop(gameId)), [act, gameId]);
 
   /** Pide el análisis de una partida terminada; las valoraciones llegan por el WS. */
   const analyse = useCallback(async () => {
@@ -177,5 +178,5 @@ export function useGame(gameId: string) {
     [sending, confirmed, sent],
   );
 
-  return { game, moves, sending, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resign, resume, analyse };
+  return { game, receivedAt, draw, rematch, moves, sending, loadError, actionError, busy, loopRunning, wait, analyzing, makeMove, onLiveMessage, stop, resign, resume, analyse };
 }
