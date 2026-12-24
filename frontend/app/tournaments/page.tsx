@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Loading from "@/components/Loading";
 import { useAccount } from "@/lib/account";
 import { createTournament, listTournaments, type AIMode, type Tournament } from "@/lib/api";
 import { formatDate, leaders, MODE_HELP, MODE_LABEL, ROUNDS_HELP, ROUNDS_LABEL, TOURNAMENT_LABEL } from "@/lib/labels";
@@ -115,7 +116,7 @@ export default function TournamentsPage() {
     <main className="page">
       <h1>Torneos</h1>
       {error && <p className="error" role="alert">{error}</p>}
-      {!tournaments && !error && <p className="muted">Cargando torneos…</p>}
+      {!tournaments && !error && <Loading>Cargando torneos…</Loading>}
       {running && profile?.admin && (
         <p>
           Hay un torneo en marcha. Para empezar otro, <Link href={`/tournaments/${running.id}`}>páusalo o cancélalo</Link>.

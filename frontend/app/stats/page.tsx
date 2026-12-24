@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Loading from "@/components/Loading";
 import { getStats, type AIMode, type GameStats, type ProviderStats } from "@/lib/api";
 import { MODE_LABEL } from "@/lib/labels";
 import { useProviders } from "@/lib/useProviders";
@@ -72,7 +73,7 @@ export default function StatsPage() {
       </div>
 
       {error && <p className="error" role="alert">{error}</p>}
-      {!stats && !error && <p className="muted">Cargando resultados…</p>}
+      {!stats && !error && <Loading>Cargando resultados…</Loading>}
       {stats && stats.byProvider.length === 0 && <p className="muted">Aún no hay partidas entre IAs de este tipo.</p>}
 
       {stats && stats.byProvider.length > 0 && (

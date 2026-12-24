@@ -2,11 +2,12 @@
 
 import dynamic from "next/dynamic";
 import { Component, useState, useSyncExternalStore, type ReactNode } from "react";
+import Loading from "../Loading";
 import Board2D from "./Board2D";
 import type { BoardProps } from "./types";
 
 // three.js lee `window` al importarse y pesa: solo en el navegador y bajo demanda.
-const Board3D = dynamic(() => import("./Board3D"), { ssr: false, loading: () => null });
+const Board3D = dynamic(() => import("./Board3D"), { ssr: false, loading: () => <Loading>Preparando el tablero…</Loading> });
 
 const VIEWS = { tilted: "3D", high: "3D desde arriba", flat: "2D" } as const;
 type View = keyof typeof VIEWS;

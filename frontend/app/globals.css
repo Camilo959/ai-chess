@@ -8,6 +8,7 @@
   --ink: #16191a;
   --ink-2: #535a5a;
   --red: #bd2318;
+  --oak: #dcbd8c; /* casilla clara del tablero */
   --condensed: 78;
 }
 
@@ -118,6 +119,72 @@ h3 {
   font-variation-settings: "wdth" var(--condensed);
   font-weight: 800;
   font-size: 1.35rem;
+}
+
+.wordmark .mark {
+  margin-right: 0.45rem;
+  vertical-align: -0.22em;
+}
+
+/* Icono: un peón, mitad de cada bando */
+
+.mark {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+}
+
+.mark-ink {
+  fill: var(--ink);
+}
+
+.mark-oak {
+  fill: var(--oak);
+}
+
+.mark-half {
+  clip-path: inset(0 0 0 50%);
+}
+
+/* Carga: la línea entre los dos bandos va y viene, como la ventaja en una partida. */
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--ink-2);
+  animation: appear 0.15s 0.3s backwards;
+}
+
+.loading .mark {
+  width: 2rem;
+  height: 2rem;
+}
+
+.board-stage > .loading {
+  height: 100%;
+  justify-content: center;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sway {
+  from {
+    clip-path: inset(0 0 0 12%);
+  }
+  to {
+    clip-path: inset(0 0 0 88%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading .mark-half {
+    animation: sway 0.9s ease-in-out infinite alternate;
+  }
 }
 
 .nav .plain {

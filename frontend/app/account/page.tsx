@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Loading from "@/components/Loading";
 import { useAccount } from "@/lib/account";
 import { deleteKey, saveKey, type AIService, type Profile } from "@/lib/api";
 import { loginAvailable } from "@/lib/auth";
@@ -66,7 +67,7 @@ export default function AccountPage() {
     return (
       <main className="page">
         <h1>Tu cuenta</h1>
-        <p className="muted">Cargando cuenta…</p>
+        <Loading>Cargando cuenta…</Loading>
       </main>
     );
   }

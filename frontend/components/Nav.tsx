@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAccount } from "@/lib/account";
 import { loginAvailable } from "@/lib/auth";
+import Mark from "./Mark";
 
 const LINKS = [
   ["/games", "Historial"],
@@ -20,7 +21,7 @@ export default function Nav() {
   return (
     <>
       <header className="nav">
-        <Link className="wordmark" href="/">AI Chess</Link>
+        <Link className="wordmark" href="/"><Mark />AI Chess</Link>
         <nav aria-label="Principal">
           {LINKS.map(([href, label]) => link(href, label))}
           {userId && link("/account", "Cuenta")}

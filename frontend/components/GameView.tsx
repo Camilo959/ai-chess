@@ -4,6 +4,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import Advantage from "./Advantage";
 import Board from "./board/Board";
+import Loading from "./Loading";
 import PgnLinks from "./PgnLinks";
 import ReplayControls from "./ReplayControls";
 import ScoreSheet from "./ScoreSheet";
@@ -131,7 +132,7 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   if (!game || !moves || !position || userId === undefined) {
     return (
       <main className="page">
-        <p className="muted">Cargando partida…</p>
+        <Loading>Cargando partida…</Loading>
       </main>
     );
   }
