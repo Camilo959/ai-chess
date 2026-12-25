@@ -1,6 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import DeleteAccount from "@/components/DeleteAccount";
+import KeyUses from "@/components/KeyUses";
 import Loading from "@/components/Loading";
 import { useAccount } from "@/lib/account";
 import { deleteKey, saveAlias, saveKey, type AIService, type Profile } from "@/lib/api";
@@ -50,11 +53,11 @@ function ServiceKey({ service, onChange }: { service: AIService; onChange: (prof
         </form>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      {!service.savedAt && (
-        <p>
-          <a href={service.keysUrl} target="_blank" rel="noreferrer">Crear una clave en {service.name}</a>
-        </p>
-      )}
+      <p>
+        <a href={service.keysUrl} target="_blank" rel="noreferrer">
+          {service.savedAt ? `Ver o anular tus claves en ${service.name}` : `Crear una clave en ${service.name}`}
+        </a>
+      </p>
     </div>
   );
 }
@@ -101,9 +104,10 @@ function Alias({ alias, onChange }: { alias?: string; onChange: (profile: Profil
   );
 }
 
-/** La cuenta: apodo, partidas de hoy, claves propias y cerrar sesión. */
+/** La cuenta: apodo, partidas de hoy, claves propias y su uso, cerrar sesión y borrarla. */
 export default function AccountPage() {
   const { userId, profile, error, signIn, signOut, refresh, setProfile } = useAccount();
+  const [deleted, setDeleted] = useState(false);
 
   if (userId === undefined || (userId && !profile && !error)) {
     return (
@@ -119,9 +123,13 @@ export default function AccountPage() {
       <main className="page">
         <h1>Tu cuenta</h1>
         <div className="account">
+          {deleted && <p className="notice" role="status">Tu cuenta y sus datos se han borrado.</p>}
           {loginAvailable ? (
             <>
-              <p>Entra para jugar contra las IAs o enfrentarlas. GitHub comparte tu usuario, correo y foto para crear la cuenta; no se muestran a nadie.</p>
+              <p>
+                Entra para jugar contra las IAs o enfrentarlas. GitHub comparte tu usuario, correo y foto para crear la
+                cuenta; no se muestran a nadie. <Link href="/privacy">Qué se guarda y cómo borrarlo</Link>
+              </p>
               <div className="actions">
                 <button type="button" className="primary" onClick={signIn}>Entrar con GitHub</button>
               </div>
@@ -160,9 +168,27 @@ export default function AccountPage() {
               {profile.canSaveKeys ? (
                 <>
                   <p>
-                    Con ellas juegas sin límite y gastas tu propia cuota. Se guardan cifradas y no se vuelven a mostrar. Si
-                    enfrentas modelos de los dos servicios, necesitas las dos.
+                    Con ellas juegas sin límite. Si enfrentas modelos de los dos servicios, necesitas las dos.
                   </p>
+                  <dl className="facts">
+                    <dt>Para qué se usan</dt>
+                    <dd>Solo para pedir las jugadas de la IA en tus partidas.</dd>
+                    <dt>Qué gastan</dt>
+                    <dd>
+                      La cuota o el saldo de tu cuenta en ese servicio, en cada jugada de la IA. Crea una clave solo para esta
+                      web y, si el servicio lo permite, ponle un límite de gasto.
+                    </dd>
+                    <dt>Cómo se guardan</dt>
+                    <dd>
+                      Cifradas, y no se vuelven a mostrar. El servidor las descifra para usarlas, así que quien lo administra
+                      podría llegar a leerlas.
+                    </dd>
+                    <dt>Cómo quitarlas</dt>
+                    <dd>
+                      Con «Quitar clave» se borran de aquí. Si hay una partida en marcha, la usa hasta que se pausa o termina.
+                      Para que deje de servir del todo, anúlala también en su servicio.
+                    </dd>
+                  </dl>
                   {profile.services.map((s) => (
                     <ServiceKey key={s.id} service={s} onChange={setProfile} />
                   ))}
@@ -171,12 +197,23 @@ export default function AccountPage() {
                 <p>Este servidor no tiene activado el guardado de claves.</p>
               )}
             </section>
+
+            {profile.canSaveKeys && <KeyUses />}
           </>
         )}
         <div className="actions">
           {!profile && <button type="button" className="primary" onClick={refresh}>Reintentar</button>}
           <button type="button" onClick={signOut}>Cerrar sesión</button>
         </div>
+
+        {profile && (
+          <DeleteAccount
+            onDeleted={() => {
+              setDeleted(true);
+              signOut();
+            }}
+          />
+        )}
       </div>
     </main>
   );

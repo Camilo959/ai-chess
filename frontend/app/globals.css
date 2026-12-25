@@ -227,6 +227,60 @@ h3 {
   margin-bottom: 0.75rem;
 }
 
+.footer {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 clamp(1rem, 3vw, 2rem) 2rem;
+}
+
+.footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 0.9rem;
+}
+
+/* Textos largos: privacidad y condiciones */
+
+.prose > * {
+  max-width: 42rem;
+}
+
+.prose > h1 {
+  margin-bottom: 0.25rem;
+}
+
+.prose > h2 {
+  margin-block: 2.25rem 0.6rem;
+}
+
+.prose > p + p,
+.prose > ul + p {
+  margin-top: 0.75rem;
+}
+
+.prose ul {
+  display: grid;
+  gap: 0.5rem;
+  padding-left: 1.1rem;
+}
+
+/* Un dato y su explicación. */
+.facts dt {
+  font-weight: 600;
+}
+
+.facts dd + dt {
+  margin-top: 0.75rem;
+}
+
+.terms > div {
+  display: contents;
+}
+
 /* Tablero y planilla */
 
 .game {
@@ -837,6 +891,21 @@ h3 {
   margin-bottom: -1.5rem;
 }
 
+.confirm {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.confirm label {
+  font-weight: 600;
+}
+
+.confirm input {
+  min-width: 0;
+  border-color: var(--line);
+  background: #f4f5f3;
+}
+
 .service {
   display: grid;
   gap: 0.6rem;
@@ -893,6 +962,17 @@ textarea:disabled {
 
 .primary:hover:not(:disabled) {
   background: #33393a;
+}
+
+.danger {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+  font-weight: 600;
+}
+
+.danger:hover:not(:disabled) {
+  background: #97190f;
 }
 
 .plain {
