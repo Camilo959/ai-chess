@@ -74,6 +74,28 @@ create table if not exists players (
 create unique index if not exists players_alias_idx on players (lower(alias));
 alter table players enable row level security;
 
+-- Etapa 18: en qué partidas se usó cada clave propia. Se guarda 90 días.
+create table if not exists key_uses (
+  user_id uuid not null,
+  game_id uuid not null,
+  provider_id text not null,
+  requests int not null,
+  last_at timestamptz not null,
+  primary key (user_id, game_id, provider_id)
+);
+create index if not exists key_uses_last_at_idx on key_uses (last_at);
+alter table key_uses enable row level security;
+
+-- Partidas de hoy de quien borró su cuenta, para que volver a entrar no dé otras. La huella
+-- no permite saber de quién es, y la fila se elimina al día siguiente.
+create table if not exists deleted_quota (
+  fingerprint text not null,
+  day date not null,
+  games int not null,
+  primary key (fingerprint, day)
+);
+alter table deleted_quota enable row level security;
+
 create index if not exists games_created_at_idx on games (created_at desc);
 create index if not exists games_status_idx on games (status);
 create index if not exists games_white_provider_idx on games (white_provider_id);

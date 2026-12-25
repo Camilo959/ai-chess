@@ -99,6 +99,8 @@ interface Player {
   provider: ChessAIProvider
   /** Clave de quien lleva este bando; sin ella se usa la del servidor. */
   apiKey?: string
+  /** De quién es esa clave. */
+  keyOwner?: string
   strategy?: string
 }
 
@@ -134,7 +136,7 @@ export function createOrchestrator(deps: {
   /** Valora cada jugada y decide las partidas resueltas. Sin él, se juega hasta el final. */
   analyst?: Analyst
   /** Claves y límite diario de los dueños de las partidas. Sin él, todas usan las del servidor. */
-  accounts?: Pick<Accounts, 'access'>
+  accounts?: Pick<Accounts, 'access' | 'recordUse'>
   options?: Partial<LoopOptions>
   log?: Logger
 }) {
@@ -338,12 +340,11 @@ export function createOrchestrator(deps: {
     log.info(`[ai-loop] start game=${gameId} white=${white?.id ?? 'human'} black=${black?.id ?? 'human'}`)
 
     const { keys } = access
-    const player = (side: Side, provider: ChessAIProvider | undefined): Player | undefined =>
-      provider && {
-        provider,
-        apiKey: provider.service && keys[side].get(provider.service),
-        strategy: record.aiDuel?.[side]?.strategy,
-      }
+    const player = (side: Side, provider: ChessAIProvider | undefined): Player | undefined => {
+      const apiKey = provider?.service && keys[side].get(provider.service)
+      const seat = record.aiDuel?.[side]
+      return provider && { provider, apiKey, keyOwner: apiKey ? seat?.userId ?? record.ownerId : undefined, strategy: seat?.strategy }
+    }
 
     // Fire-and-forget: el loop nunca lanza hacia afuera.
     loop.done = runLoop(gameId, player('white', white), player('black', black), loop).catch((err) => {
@@ -385,6 +386,17 @@ export function createOrchestrator(deps: {
     if (!record?.pause || running.has(gameId)) return false
     await finishWith(gameId, { kind: 'ABORTED', reason })
     return true
+  }
+
+  /** Termina sin resultado (ABORTED) una partida, esté jugándose, en pausa o esperando a una persona. */
+  async function abort(gameId: string, reason: string): Promise<void> {
+    const loop = running.get(gameId)
+    if (loop) {
+      cut(gameId, 'manual')
+      await loop.done
+    }
+    const record = await store.get(gameId)
+    if (record && !isOver(record)) await finishWith(gameId, { kind: 'ABORTED', reason })
   }
 
   /** Apagado ordenado: corta todos los loops y espera a que su partida quede en pausa. */
@@ -451,7 +463,7 @@ export function createOrchestrator(deps: {
           strategy: player.strategy,
           apiKey: player.apiKey,
         }
-        const asked = await askWithRetries(gameId, player.provider, input, loop.abort.signal)
+        const asked = await askWithRetries(gameId, player, input, loop.abort.signal)
         if (asked.kind === 'aborted') break
         if (asked.kind === 'forfeit') {
           await finishWith(gameId, { kind: 'FORFEIT', loser: color, reason: asked.reason, rejected: asked.rejected })
@@ -546,9 +558,30 @@ export function createOrchestrator(deps: {
    */
   async function askWithRetries(
     gameId: string,
+    player: Player,
+    input: ChessAIMoveInput,
+    signal: AbortSignal,
+  ): Promise<Asked> {
+    const { provider, keyOwner } = player
+    let requests = 0
+    const count = () => void requests++
+    try {
+      return await ask(gameId, provider, input, signal, count)
+    } finally {
+      // Se espera: al borrar una cuenta, nada puede quedar apuntándose después.
+      if (keyOwner && requests) {
+        await accounts?.recordUse(keyOwner, gameId, provider.id, requests).catch((err) => log.warn(`[ai-loop] key use not recorded game=${gameId}: ${err}`))
+      }
+    }
+  }
+
+  /** `count` se llama con cada petición enviada. */
+  async function ask(
+    gameId: string,
     provider: ChessAIProvider,
     input: ChessAIMoveInput,
     signal: AbortSignal,
+    count: () => void,
   ): Promise<Asked> {
     const rejected: RejectedAttempt[] = []
     let usage: TokenUsage | undefined
@@ -558,6 +591,7 @@ export function createOrchestrator(deps: {
 
     while (!signal.aborted) {
       const startedAt = performance.now()
+      count()
       try {
         const raced = await Promise.race([provider.getMove({ ...input, feedback }), abortSignal(signal)])
         if (raced === ABORTED) break
@@ -683,7 +717,7 @@ export function createOrchestrator(deps: {
     }
   }
 
-  return { start, startPrepared, resume, reply, resign, stop, hold, finished, abandonPaused, analyseInBackground, stopAll, recoverOrphans, isRunning, waitOf, options }
+  return { start, startPrepared, resume, reply, resign, stop, abort, hold, finished, abandonPaused, analyseInBackground, stopAll, recoverOrphans, isRunning, waitOf, options }
 }
 
 export type Orchestrator = ReturnType<typeof createOrchestrator>

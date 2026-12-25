@@ -4,6 +4,7 @@ import websocket from '@fastify/websocket'
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify'
 import { createAccounts, type Accounts } from './accounts/accounts.js'
 import { PostgresAccountStore } from './accounts/accountStore.js'
+import { createLeaveGames } from './accounts/leaveGames.js'
 import { createSecretBox } from './accounts/secrets.js'
 import { supabaseSessions } from './accounts/session.js'
 import { ApiFailure } from './failure.js'
@@ -119,6 +120,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   hub.startHeartbeat()
   app.addHook('onClose', async () => {
     hub.stopHeartbeat()
+    accounts?.close()
     duels.close()
     await tournaments.close()
     await aiDuels.close()
@@ -135,6 +137,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     // Después: cada uno reanuda sus partidas en pausa.
     tournaments.start()
     aiDuels.start()
+    accounts?.start()
   })
 
   // CORS para el frontend (http://localhost:3001 en dev, configurable al desplegar).
@@ -161,7 +164,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(buildDuelRoutes(duels, session, limits))
   app.register(buildAIDuelRoutes(aiDuels, session, limits))
   app.register(buildTournamentRoutes(tournaments, session, limits))
-  if (accounts) app.register(buildAccountRoutes(accounts, session, limits))
+  if (accounts) {
+    const leaveGames = createLeaveGames({ store, orchestrator, duels, aiDuels })
+    app.register(buildAccountRoutes(accounts, leaveGames, session, limits))
+  }
   app.register(buildLiveRoutes(store, hub, orchestrator, duels, async (token) => (await accounts?.identify(token))?.id))
 
   app.setErrorHandler((error: FastifyError | ApiFailure, _request, reply) => {

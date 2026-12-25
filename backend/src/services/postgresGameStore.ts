@@ -145,7 +145,7 @@ export class PostgresGameStore implements GameStore {
     const rows = (await this.sql`
       select id, created_at, finished_at, status, winner, white_provider_id, black_provider_id, outcome, ai_mode, pause,
              jsonb_array_length(moves) as move_count,
-             ai_duel->'white'->>'alias' as white_alias, ai_duel->'black'->>'alias' as black_alias
+             ai_duel is not null as is_ai_duel, ai_duel->'white'->>'alias' as white_alias, ai_duel->'black'->>'alias' as black_alias
       from games
       where ${matches}
       order by created_at desc
@@ -320,6 +320,28 @@ export class PostgresGameStore implements GameStore {
     return [...rows]
   }
 
+  async openGamesOf(userId: string): Promise<string[]> {
+    const rows = await this.sql<{ id: string }[]>`
+      select id from games
+      where finished_at is null
+        and (owner_id = ${userId}
+          or ${userId} in (duel->'white'->>'userId', duel->'black'->>'userId', ai_duel->'white'->>'userId', ai_duel->'black'->>'userId'))`
+    return rows.map((r) => r.id)
+  }
+
+  async forgetUser(userId: string, ghost: string): Promise<void> {
+    await this.sql.begin(async (tx) => {
+      await tx`update games set owner_id = null where owner_id = ${userId}`
+      for (const side of ['white', 'black']) {
+        await tx`update games set duel = duel #- ${[side, 'userId']}::text[] where duel->${side}->>'userId' = ${userId}`
+        await tx`
+          update games
+          set ai_duel = jsonb_set(ai_duel, ${[side]}::text[], (ai_duel->${side}) - 'alias' - 'strategy' || jsonb_build_object('userId', ${ghost}::text))
+          where ai_duel->${side}->>'userId' = ${userId}`
+      }
+    })
+  }
+
   async close(): Promise<void> {
     await this.sql.end({ timeout: 5 })
   }
@@ -339,11 +361,12 @@ interface SummaryRow {
   outcome: GameOutcome | null
   ai_mode: AIMode | null
   pause: GamePause | null
+  is_ai_duel: boolean
   white_alias: string | null
   black_alias: string | null
 }
 
-interface GameRow extends Omit<SummaryRow, 'move_count' | 'white_alias' | 'black_alias'> {
+interface GameRow extends Omit<SummaryRow, 'move_count' | 'is_ai_duel' | 'white_alias' | 'black_alias'> {
   ai_duel: AIDuel | null
   tournament_id: string | null
   duel: Duel | null
@@ -395,6 +418,6 @@ function rowToSummary(row: SummaryRow): GameSummary {
     aiMode: row.ai_mode ?? undefined,
     pause: row.pause ?? undefined,
     outcome: row.outcome ?? undefined,
-    players: row.white_alias && row.black_alias ? { white: row.white_alias, black: row.black_alias } : undefined,
+    players: row.is_ai_duel ? { white: row.white_alias ?? undefined, black: row.black_alias ?? undefined } : undefined,
   }
 }

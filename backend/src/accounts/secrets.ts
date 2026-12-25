@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
 
 /**
  * Cifra las claves de API de los usuarios (AES-256-GCM) antes de guardarlas.
@@ -8,6 +8,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 export interface SecretBox {
   seal(text: string, context: string): string
   open(sealed: string, context: string): string
+  /** Huella de un texto. Sin el secreto no se puede averiguar de cuál es, ni probando todos. */
+  fingerprint(text: string): string
 }
 
 const IV_BYTES = 12
@@ -23,6 +25,7 @@ export function createSecretBox(secret: string): SecretBox {
     )
   }
   return {
+    fingerprint: (text) => createHmac('sha256', key).update(text).digest('hex'),
     seal(text, context) {
       const iv = randomBytes(IV_BYTES)
       const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(Buffer.from(context))

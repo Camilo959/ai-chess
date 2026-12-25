@@ -1,11 +1,16 @@
+import { createHmac, randomBytes } from 'node:crypto'
 import { aiServices, type AIService } from '../ai/providers.config.js'
 import { ApiFailure } from '../failure.js'
 import type { GameRecord } from '../types.js'
-import type { AccountStore } from './accountStore.js'
+import type { AccountStore, KeyUse } from './accountStore.js'
 import type { SecretBox } from './secrets.js'
 import type { VerifySession } from './session.js'
 
 const KEY_CHECK_TIMEOUT_MS = 10_000
+const DAY_MS = 24 * 60 * 60_000
+/** Cuánto se guarda en qué partidas se usó cada clave. */
+export const KEY_USES_DAYS = 90
+const PRUNE_EVERY_MS = 60 * 60_000
 
 export interface User {
   id: string
@@ -42,7 +47,8 @@ export type Access =
   | { ok: false; retryAt: string }
 
 const today = () => new Date().toISOString().slice(0, 10)
-const tomorrow = () => new Date(Date.parse(today()) + 24 * 60 * 60_000).toISOString()
+const tomorrow = () => new Date(Date.parse(today()) + DAY_MS).toISOString()
+const usesSince = () => new Date(Date.now() - KEY_USES_DAYS * DAY_MS).toISOString()
 
 /** Personas con sesión: quiénes son, sus claves de API y cuánto han jugado hoy. */
 export function createAccounts(deps: {
@@ -63,12 +69,32 @@ export function createAccounts(deps: {
   const fetchImpl = deps.fetchImpl ?? fetch
   const log = deps.log ?? console
   const adminLogin = deps.adminLogin?.trim().toLowerCase()
-  const logins = new Map<string, string>()
+  const logins = new Map<string, Promise<string | undefined>>()
+  /** Cuentas que se están borrando: no pueden empezar nada mientras tanto. */
+  const leaving = new Set<string>()
+  // Sin USER_KEYS_SECRET, las huellas valen hasta que se reinicie el servidor.
+  const spare = randomBytes(32)
+  const fingerprint = (githubId: string) =>
+    secrets?.fingerprint(`github:${githubId}`) ?? createHmac('sha256', spare).update(githubId).digest('hex')
+  let timer: ReturnType<typeof setInterval> | undefined
 
-  async function loginOf(userId: string): Promise<string | undefined> {
-    const login = logins.get(userId) ?? (await store.githubLogin(userId))
-    if (login) logins.set(userId, login)
-    return login
+  async function readLogin(userId: string): Promise<string | undefined> {
+    const github = await store.github(userId)
+    // Si hoy borró una cuenta anterior, siguen contando las partidas que jugó con ella.
+    if (github) await store.restoreQuota(userId, today(), fingerprint(github.id))
+    return github?.login
+  }
+
+  function loginOf(userId: string): Promise<string | undefined> {
+    const known = logins.get(userId)
+    if (known) return known
+    const reading = readLogin(userId)
+    const forget = () => {
+      if (logins.get(userId) === reading) logins.delete(userId)
+    }
+    logins.set(userId, reading)
+    reading.then((login) => login ?? forget(), forget)
+    return reading
   }
 
   const isAdmin = (login: string | undefined) => Boolean(adminLogin) && login?.toLowerCase() === adminLogin
@@ -79,6 +105,7 @@ export function createAccounts(deps: {
     const login = await loginOf(id)
     // Con otra forma de entrar bastaría crear cuentas sin fin para saltarse el límite.
     if (!login) throw new ApiFailure(403, 'GITHUB_REQUIRED', 'Sign in with GitHub to play.')
+    if (leaving.has(id)) throw new ApiFailure(409, 'ACCOUNT_CLOSING', 'This account is being deleted.')
     return { id, login, admin: isAdmin(login) }
   }
 
@@ -156,6 +183,40 @@ export function createAccounts(deps: {
     return profile(user)
   }
 
+  /** Partidas de los últimos 90 días en las que se usaron sus claves. */
+  function keyUses(user: User, page: { limit: number; offset: number }): Promise<{ uses: KeyUse[]; total: number }> {
+    return store.keyUses(user.id, usesSince(), page)
+  }
+
+  /** Apunta peticiones hechas con la clave de una persona. */
+  function recordUse(userId: string, gameId: string, providerId: string, requests: number): Promise<void> {
+    return store.recordUse(userId, { gameId, providerId, requests, at: new Date().toISOString() })
+  }
+
+  /** Borra la cuenta y sus datos. `leaveGames` cierra antes sus partidas y le quita de ellas. */
+  async function remove(user: User, leaveGames: () => Promise<void>): Promise<void> {
+    const github = await store.github(user.id)
+    if (!github || leaving.has(user.id)) throw new ApiFailure(409, 'ACCOUNT_CLOSING', 'This account is being deleted.')
+    leaving.add(user.id)
+    try {
+      await leaveGames()
+      await store.deleteUser(user.id, today(), fingerprint(github.id))
+      logins.delete(user.id) // su sesión sigue firmada un rato: sin esto seguiría valiendo
+    } finally {
+      leaving.delete(user.id)
+    }
+  }
+
+  /** Cada hora elimina lo que ya no debe guardarse. */
+  function start(): void {
+    const prune = () => void store.prune(today(), usesSince()).catch((err) => log.warn(`[accounts] prune failed: ${err}`))
+    prune()
+    timer = setInterval(prune, PRUNE_EVERY_MS)
+    timer.unref()
+  }
+
+  const close = (): void => clearInterval(timer)
+
   /** Sus claves, y si juega sin límite: por tenerlas todas o por ser el administrador. */
   async function means(userId: string, needed: (string | undefined)[]) {
     const keys = new Map([...(await keysOf(userId))].map(([service, { key }]) => [service, key]))
@@ -193,6 +254,11 @@ export function createAccounts(deps: {
     aliases: (userIds: string[]) => store.aliases(userIds),
     canPlay,
     access,
+    keyUses,
+    recordUse,
+    remove,
+    start,
+    close,
   }
 }
 
