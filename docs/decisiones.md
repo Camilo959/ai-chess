@@ -3,6 +3,20 @@
 Lo más reciente, arriba. Si una decisión cambia, se añade otra que la sustituye;
 no se borra la anterior.
 
+## 2026-12-25 — Preparar la publicación (Etapa 18)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Alcance | Solo privacidad, condiciones, explicación y uso de las claves, y borrar la cuenta | El resto, en la etapa 19 |
+| Lista de uso de las claves | Una línea por partida, durante 90 días | Por petición serían unas 60 líneas por partida |
+| Partidas de quien borra su cuenta | Se conservan sin apodo ni estrategia | Su rival no pierde el resultado |
+| Sus partidas en curso | Se cierran. Contra otra persona, derrota; las demás, sin resultado | Borrarse no sirve para escapar de una derrota |
+| Clasificación de personas | Desaparece, y el resultado sigue contando para su rival | |
+| Volver a entrar el mismo día | Se conserva el contador de ese día con una huella de la cuenta de GitHub, hasta el día siguiente | Sin él, borrar y volver daría partidas sin fin |
+| Confirmación | Escribir "BORRAR"; es inmediato y sin vuelta atrás | |
+| Datos de quien responde de la web | En el entorno, no en el código | El repositorio es público |
+| Idioma de las dos páginas | Español | Como la web |
+
 ## 2026-12-24 — Tu IA contra la de otra persona (Etapa 17)
 
 | Tema | Decisión | Motivo |

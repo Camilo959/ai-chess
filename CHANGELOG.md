@@ -7,6 +7,21 @@ Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es-1.1.0/),
 organizado por etapas del proyecto (aún sin versiones/tags). Cada etapa añade
 su sección al completarse, con el commit de referencia.
 
+## [Etapa 18] — 2026-12-25
+
+### Añadido
+
+- **Páginas de privacidad y de condiciones de uso**, enlazadas al pie de toda la web. Son
+  un borrador hasta que se indique quién responde de los datos (`LEGAL_*` en
+  `frontend/.env.local`).
+- **Claves propias explicadas** junto a su campo: para qué se usan, qué gastan, cómo se
+  guardan y cómo quitarlas.
+- **Lista de uso de las claves**: en qué partidas de los últimos 90 días se usaron y cuántas
+  peticiones gastaron.
+- **Borrar la cuenta** al momento, con todos sus datos, desde la página de la cuenta.
+- Tablas `key_uses` y `deleted_quota`. Hay que ejecutar `npx tsx scripts/migrate-db.ts`
+  antes de arrancar el backend: sin ellas no se puede entrar.
+
 ## [Etapa 17] — 2026-12-24
 
 ### Añadido

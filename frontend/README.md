@@ -67,7 +67,8 @@ Después abre `http://<IP>:3001` en todos los dispositivos, también en el PC.
 - **`/tournaments`** — todos los torneos y, para el administrador, empezar otro.
 - **`/tournaments/[id]`** — clasificación en tabla cruzada, partidas y, para el
   administrador, botones para pausarlo o cancelarlo. Se actualiza cada 5 s mientras está en marcha.
-- **`/account`** — partidas de hoy, apodo, claves propias y cerrar sesión.
+- **`/account`** — partidas de hoy, apodo, claves propias y su uso, cerrar sesión y borrar la cuenta.
+- **`/privacy`** y **`/terms`** — privacidad y condiciones de uso.
 - **`/stats`** — ELO y resultados por modelo, enfrentamientos directos y, aparte,
   partidas contra personas.
 - **`/stats/players`** — clasificación de personas, por los resultados de sus IAs.
@@ -143,6 +144,12 @@ Tres vistas: 3D, 3D desde arriba y 2D. La elección se guarda en el navegador.
 - `lib/position.ts` sigue la identidad de cada pieza entre posiciones; de ahí
   sale qué pieza se desliza y cuál se captura.
 
+## Privacidad y condiciones
+
+Quién responde de los datos sale de `LEGAL_NAME`, `LEGAL_ADDRESS`, `LEGAL_EMAIL` y
+`LEGAL_PHONE` en `.env.local`, al compilar. Si falta alguno, las dos páginas avisan de que son
+un borrador. Al cambiar el texto, hay que cambiar también la fecha de la versión.
+
 ## Estructura
 
 ```
@@ -160,6 +167,7 @@ frontend/
 │   ├── stats/page.tsx          # estadísticas
 │   ├── stats/players/page.tsx  # clasificación de personas
 │   ├── account/page.tsx        # cuenta y claves propias
+│   ├── privacy/, terms/        # privacidad y condiciones de uso
 │   ├── icon.svg, favicon.ico, apple-icon.png # icono
 │   ├── opengraph-image.png     # imagen para compartir
 │   └── globals.css             # estilos
@@ -171,6 +179,10 @@ frontend/
 │   ├── AIPlan.tsx              # estrategia y apodo
 │   ├── Strategies.tsx          # las estrategias, en la partida
 │   ├── DailyGames.tsx          # partidas que quedan hoy
+│   ├── KeyUses.tsx             # en qué partidas se usaron las claves
+│   ├── DeleteAccount.tsx       # borrar la cuenta
+│   ├── Responsible.tsx         # quién responde de los datos
+│   ├── Footer.tsx              # pie, con los enlaces legales
 │   ├── RankingTabs.tsx         # pestañas Modelos y Personas
 │   ├── DuelNotices.tsx         # desconexiones y ofertas de tablas
 │   ├── Countdown.tsx           # relojes

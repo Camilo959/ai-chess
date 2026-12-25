@@ -130,6 +130,7 @@ Todos los errores siguen el mismo formato: `{ "error": "CÓDIGO", "message": "..
 | 403  | `NOT_YOUR_GAME`      | La partida es de otra persona                     |
 | 403  | `ADMIN_ONLY`         | Solo el administrador lleva los torneos           |
 | 403  | `GITHUB_REQUIRED`    | La cuenta no entró con GitHub                     |
+| 409  | `ACCOUNT_CLOSING`    | La cuenta se está borrando                        |
 | 429  | `DAILY_LIMIT`        | Sin partidas hoy con la cuota del servidor        |
 | 429  | `RIVAL_DAILY_LIMIT`  | A quien invitó no le quedan partidas hoy          |
 | 400  | `KEY_REJECTED`       | El servicio rechaza la clave propia               |
@@ -150,6 +151,8 @@ qué y cómo se configura, en [docs/login.md](../docs/login.md).
 | `PUT /me/keys/:service` | Comprueba la clave (`{ "key": "..." }`) con `gemini` o `groq` y la guarda cifrada |
 | `DELETE /me/keys/:service` | La borra. Las partidas en marcha la usan hasta pausarse o terminar |
 | `PUT /me/alias` | Guarda el apodo público (`{ "alias": "..." }`): de 3 a 20 letras o números, y único |
+| `GET /me/key-uses?limit=20&offset=0` | Partidas de los últimos 90 días en las que se usaron sus claves: `{ uses: [{ gameId, at, providerIds, requests }], total }` |
+| `DELETE /me` | Borra la cuenta y sus datos (204). Detalle en [docs/login.md](../docs/login.md) |
 
 El estado de la partida incluye `ownerId`, el id de quien la empezó.
 
@@ -337,7 +340,7 @@ de API de los modelos.
 | `POST /tournaments` por IP | 429 `RATE_LIMITED` | `RATE_TOURNAMENTS_PER_HOUR` (5/h) |
 | `POST /analysis` por IP | 429 `RATE_LIMITED` | `RATE_ANALYSES_PER_HOUR` (20/h) |
 | Partidas por persona con las claves del servidor | 429 `DAILY_LIMIT` | `DAILY_GAMES_PER_USER` (2 al día) |
-| `PUT /me/keys/:service` y `/me/alias` por IP | 429 `RATE_LIMITED` | `RATE_KEYS_PER_HOUR` (20/h) |
+| `PUT /me/keys/:service`, `/me/alias` y `DELETE /me` por IP | 429 `RATE_LIMITED` | `RATE_KEYS_PER_HOUR` (20/h) |
 | `POST /games`, `/duels`, `/ai-duels` y `/games/:id/join` por IP | 429 `RATE_LIMITED` | `RATE_GAMES_PER_MINUTE` (30/min) |
 | `POST /move`, `/draw` y `/rematch` por IP | 429 `RATE_LIMITED` | `RATE_MOVES_PER_MINUTE` (120/min) |
 
@@ -425,7 +428,7 @@ Los tests (`npm test`) mockean todo el HTTP: nunca se gasta cuota real.
 npm test
 ```
 
-Cobertura (Vitest, 233 tests):
+Cobertura (Vitest, 245 tests):
 
 - `tests/games.api.test.ts` — crear partida (UUID + FEN inicial), jugada legal
   en SAN y en UCI, jugada ilegal rechazada con mensaje claro, 404 para ids
@@ -455,6 +458,8 @@ Cobertura (Vitest, 233 tests):
   completo, pausa, cancelación, reinicio y ELO.
 - `tests/accounts.test.ts` — firma de las sesiones, cifrado de claves, permisos por
   ruta, límite diario y partidas con claves propias.
+- `tests/accountRemoval.test.ts` — lista de uso de las claves y borrado de la cuenta:
+  partidas en curso, datos que quedan y límite diario al volver.
 - `tests/live.test.ts` — hub y ruta WebSocket.
 - `tests/quota.test.ts` — límites de cuota, pausa y reanudación, telemetría y
   modos con o sin lista de jugadas.
@@ -481,6 +486,7 @@ backend/
 │   │   ├── accounts.ts        # quién es cada persona, sus claves y su límite
 │   │   ├── accountStore.ts    # sus datos, en Postgres o en memoria
 │   │   ├── session.ts         # comprueba la firma de las sesiones
+│   │   ├── leaveGames.ts      # las partidas de quien borra su cuenta
 │   │   └── secrets.ts         # cifra las claves propias
 │   ├── routes/
 │   │   ├── games.routes.ts    # partidas, loop IA, historial, stats y providers

@@ -19,31 +19,42 @@ cosa y hace otra.
 | 15. Identidad | Nombre, icono, icono de carga, imagen para compartir, banner y README en la raíz | Hecha |
 | 16. Persona contra persona | Enlace de invitación, un dueño por color, reloj opcional, tablas y revancha | Hecha |
 | 17. Tu IA contra la de otra persona | Modelo y estrategia por persona, cada clave solo en su lado, clasificación aparte | Hecha |
-| 18. Preparar la publicación | Privacidad, condiciones, uso de claves y borrado de cuenta | Siguiente |
-| 19. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Más adelante: por ahora, solo en local |
+| 18. Preparar la publicación | Privacidad, condiciones, uso de claves y borrado de cuenta | Hecha |
+| 19. Antes de abrir al público | Aceptación y edad, clave de un solo uso, denuncias, países, licencia y plan de incidentes | Pendiente |
+| 20. Deploy | Vercel + Railway o Render (1 instancia) + Supabase | Más adelante: por ahora, solo en local |
 
 ## Por decidir
 
-- **Etapa 18:** qué se hace con los apodos y las estrategias ofensivos, que son públicos.
-- **Etapa 18:** qué queda de las partidas de quien borra su cuenta: su apodo y su
-  estrategia siguen guardados en ellas.
+Todo, de la etapa 19. Entre paréntesis, lo recomendado:
+
+- Cuándo se aceptan las condiciones y se declara la edad (la primera vez que se entra).
+- Si una clave se puede usar en una sola partida sin guardarla (que elija cada persona).
+- Qué se hace con los apodos y las estrategias ofensivos, que son públicos (denunciar y que
+  el administrador los oculte).
+- Gemini en Europa, Suiza y Reino Unido, donde no se permite su cuota gratuita (que la
+  persona declare su país y allí no se ofrezca).
+- Licencia del código (MIT).
 
 ## Cosas que no se deben olvidar
 
-- **Etapa 18:** al borrar una cuenta, quitar también su id de `games.duel` y de
-  `games.ai_duel`, y su fila de `players`.
-- **Etapa 19:** añadir el dominio definitivo en la app de GitHub y en Supabase
+- **Siempre:** si se guarda algún dato más de una persona, borrarlo también en `deleteUser` o
+  `forgetUser` y contarlo en `/privacy`.
+- **Etapa 19:** sin la casilla de aceptación no se debe abrir la web al público. Hay que
+  guardar la fecha y la versión aceptada, y borrarlas con la cuenta.
+- **Etapa 20:** rellenar `LEGAL_*` al compilar la web y que un abogado revise `/privacy` y
+  `/terms`.
+- **Etapa 20:** añadir el dominio definitivo en la app de GitHub y en Supabase
   (pasos 1 y 3 de [login.md](login.md)).
-- **Etapa 19:** poner el dominio en `NEXT_PUBLIC_SITE_URL` al compilar la web. Sin él, la
+- **Etapa 20:** poner el dominio en `NEXT_PUBLIC_SITE_URL` al compilar la web. Sin él, la
   imagen para compartir apunta a `localhost` y no se ve.
-- **Etapa 19:** los torneos solo avanzan con el backend encendido. Un plan que lo
+- **Etapa 20:** los torneos solo avanzan con el backend encendido. Un plan que lo
   duerma sin visitas (el gratuito de Render, por ejemplo) los detendría.
-- **Etapa 19:** cada actualización del backend corta las partidas entre personas: tienen
+- **Etapa 20:** cada actualización del backend corta las partidas entre personas: tienen
   3 minutos para volver. Mejor desplegar sin partidas en curso.
-- **Etapa 19:** el paquete `stockfish` ocupa 196 MB instalado, aunque solo se usan
+- **Etapa 20:** el paquete `stockfish` ocupa 196 MB instalado, aunque solo se usan
   2 MB; conviene borrar el resto en la imagen. Con poca CPU, cada jugada tardará
   hasta 3 s en analizarse.
-- **Etapa 19:** `vitest` 3 tiene avisos de seguridad (solo afecta al desarrollo);
+- **Etapa 20:** `vitest` 3 tiene avisos de seguridad (solo afecta al desarrollo);
   arreglarlo exige pasar a la versión 5.
 
 ## Ideas para más adelante
