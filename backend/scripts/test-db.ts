@@ -147,7 +147,7 @@ try {
   ok(claims.filter(Boolean).length === 2 && (await accounts.gamesOn(user, day)) === 2, `límite diario con lanzamientos simultáneos: ${claims}`)
   await accounts.returnGame(user, day)
   ok((await accounts.gamesOn(user, day)) === 1 && (await accounts.gamesOn(user, '2026-01-02')) === 0, 'la partida devuelta no cuenta')
-  ok((await accounts.githubLogin(user)) === undefined, 'quien no entró con GitHub no tiene usuario')
+  ok((await accounts.github(user)) === undefined, 'quien no entró con GitHub no tiene usuario')
 
   // 6) partida entre dos personas: sitios, reloj y tablas
   const duels = createDuels({ store, publisher: new NullPublisher() })
@@ -193,9 +193,58 @@ try {
   ok(results?.blackWins === 1 && results.whiteWins === 0 && results.draws === 0, `resultado entre personas: ${results?.blackWins}`)
   ok(JSON.stringify(await store.stats()) === JSON.stringify(modelsBefore), 'no toca las estadísticas de los modelos')
 
-  // 8) la API pública de Supabase (roles anon y authenticated) no ve ninguna tabla
+  // 8) uso de claves propias
+  const at = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000).toISOString()
+  const use = (gameId: string, providerId: string, requests: number, days: number) =>
+    accounts.recordUse(user, { gameId, providerId, requests, at: at(days) })
+  await use(g1.id, 'gemini', 2, 2)
+  await use(g1.id, 'gemini', 3, 1)
+  await use(g1.id, 'groq', 4, 3)
+  await use(g2.id, 'groq', 1, 0)
+  const { uses, total } = await accounts.keyUses(user, at(90), { limit: 20, offset: 0 })
+  ok(total === 2 && uses[0].gameId === g2.id && isDeepStrictEqual([uses[1].providerIds, uses[1].requests], [['gemini', 'groq'], 9]), `uso de claves por partida: ${uses[1]?.requests}`)
+  ok((await accounts.keyUses(user, at(90), { limit: 1, offset: 1 })).uses[0]?.gameId === g1.id, 'uso de claves por páginas')
+
+  // 9) borrar la cuenta
+  await setGamePause(store, g1.id, { reason: 'MANUAL', at: new Date().toISOString() })
+  const open = await store.openGamesOf(user)
+  ok(open.includes(g1.id) && !open.includes(g5.id) && !open.includes(made.gameId), 'partidas sin terminar de una persona')
+  const ghost = randomUUID()
+  await store.forgetUser(user, ghost)
+  const [mine, people, ais] = await Promise.all([g1.id, made.gameId, g5.id].map((id) => store.get(id)))
+  ok(mine?.ownerId === undefined && people?.duel?.white?.userId === undefined && Boolean(people?.duel?.white?.key), 'sus partidas quedan sin su id')
+  ok(isDeepStrictEqual(ais?.aiDuel?.white, { userId: ghost, providerId: 'gemini' }) && isDeepStrictEqual(ais?.aiDuel?.black, g5.aiDuel.black), 'sin apodo ni estrategia, y el rival intacto')
+  ok(isDeepStrictEqual((await inHistory())?.players, { white: undefined, black: 'Rival' }), 'en el historial, solo el apodo del rival')
+  ok((await store.aiDuelResults()).some((r) => r.white === ghost && r.black === rivalUser && r.blackWins === 1), 'el rival conserva su resultado')
+
+  // Con un usuario de mentira y dentro de una transacción que siempre se deshace: en las
+  // tablas de Supabase Auth no llega a quedar nada.
+  const undo = new Error('deshacer')
+  await store.sql.begin(async (tx) => {
+    const inside = new PostgresAccountStore(Object.assign(tx, { begin: tx.savepoint }) as never)
+    const mark = `prueba-${user}`
+    await tx`insert into auth.users (id, aud, role) values (${user}, 'authenticated', 'authenticated')`
+    await tx`insert into auth.identities (user_id, provider, provider_id, identity_data) values (${user}, 'github', ${mark}, ${tx.json({ sub: mark, user_name: 'prueba' })})`
+    ok(isDeepStrictEqual(await inside.github(user), { id: mark, login: 'prueba' }), 'cuenta de GitHub')
+    await inside.saveKey(user, 'groq', 'cifrada')
+    await inside.deleteUser(user, day, mark)
+    const [left] = await tx<{ n: number }[]>`
+      select ((select count(*) from auth.users where id = ${user}) + (select count(*) from auth.identities where user_id = ${user})
+            + (select count(*) from user_keys where user_id = ${user}) + (select count(*) from key_uses where user_id = ${user})
+            + (select count(*) from daily_games where user_id = ${user}) + (select count(*) from players where user_id = ${user}))::int as n`
+    ok(left.n === 0, `no queda nada de la cuenta: ${left.n}`)
+    await inside.restoreQuota(rivalUser, day, mark)
+    await inside.restoreQuota(rivalUser, day, mark)
+    ok((await inside.gamesOn(rivalUser, day)) === 1, 'al volver, las partidas del día se devuelven una sola vez')
+    throw undo
+  }).catch((err) => {
+    if (err !== undo) throw err
+  })
+  ok((await accounts.alias(user)) === nick, 'la prueba de borrado se deshizo')
+
+  // 10) la API pública de Supabase (roles anon y authenticated) no ve ninguna tabla
   for (const role of ['anon', 'authenticated']) {
-    for (const table of ['games', 'tournaments', 'user_keys', 'daily_games', 'players']) {
+    for (const table of ['games', 'tournaments', 'user_keys', 'daily_games', 'players', 'key_uses', 'deleted_quota']) {
       const rows = await store.sql.begin(async (tx) => {
         await tx.unsafe(`set local role ${role}`)
         return tx.unsafe(`select 1 from ${table} limit 1`)
@@ -210,6 +259,7 @@ try {
   }
   for (const id of tournaments) await store.sql`delete from tournaments where id = ${id}`
   await store.sql`delete from user_keys where user_id = ${user}`
+  await store.sql`delete from key_uses where user_id = ${user}`
   await store.sql`delete from daily_games where user_id = ${user}`
   await store.sql`delete from players where user_id in ${store.sql([user, rivalUser])}`
   console.log('🧹 Partidas de prueba eliminadas.')

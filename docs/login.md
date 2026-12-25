@@ -72,3 +72,15 @@ Al desplegar hay que añadir el dominio definitivo en los pasos 1 y 3.
   `scripts/test-db.ts`.
 - Sin `SUPABASE_URL`, el backend cierra todo lo que gasta cuota (503
   `LOGIN_DISABLED`).
+
+## Borrar la cuenta
+
+Se hace desde la página de la cuenta, al momento y sin vuelta atrás.
+
+| Se elimina | Queda |
+|---|---|
+| Usuario, identidad y sesiones de Supabase Auth, con su token de GitHub | Las partidas, sin id, apodo ni estrategia |
+| Claves, su lista de uso, apodo y contadores diarios | Hasta el día siguiente, las partidas de hoy con una huella (HMAC con `USER_KEYS_SECRET`) de su id de GitHub |
+
+Las partidas en curso se cierran antes. El borrado de la cuenta va en una sola transacción:
+si falla, la cuenta sigue y se puede repetir.

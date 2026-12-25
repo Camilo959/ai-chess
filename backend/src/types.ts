@@ -183,12 +183,13 @@ export interface DuelState {
 
 /** Lo que eligió una persona para que su IA juegue por ella. */
 export interface AIDuelSeat {
+  /** Si borró su cuenta, un id al azar que no lleva a nadie: el resultado sigue contando para el rival. */
   userId: string
-  /** Su apodo cuando entró en la partida. */
-  alias: string
+  /** Su apodo cuando entró en la partida. Ausente si borró su cuenta. */
+  alias?: string
   providerId: string
-  /** La escribe una persona: para el modelo es un consejo, nunca una orden. */
-  strategy: string
+  /** La escribe una persona: para el modelo es un consejo, nunca una orden. Ausente si borró su cuenta. */
+  strategy?: string
   /** Ya contó en el límite diario de esta persona. */
   serverQuota?: boolean
 }
@@ -204,7 +205,7 @@ export interface AIDuel {
 }
 
 /** Lo que se ve de cada lado. La estrategia, solo al terminar. */
-export type AIDuelPlayer = Pick<AIDuelSeat, 'alias' | 'providerId'> & { strategy?: string }
+export type AIDuelPlayer = Pick<AIDuelSeat, 'alias' | 'providerId' | 'strategy'>
 
 /** Lo que se ve de una partida entre las IAs de dos personas. */
 export interface AIDuelState {
@@ -329,8 +330,8 @@ export interface GameSummary {
   aiMode?: AIMode
   pause?: GamePause
   outcome?: GameOutcome
-  /** Apodos de quienes la juegan con su IA. */
-  players?: Record<Side, string>
+  /** Apodos de quienes la juegan con su IA. Falta el de quien borró su cuenta. */
+  players?: Partial<Record<Side, string>>
 }
 
 export interface ListGamesOptions {

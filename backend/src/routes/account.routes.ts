@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify'
-import type { Accounts } from '../accounts/accounts.js'
+import type { Accounts, User } from '../accounts/accounts.js'
 import type { RouteLimits } from '../rateLimits.js'
 import type { Session } from './session.js'
 
@@ -17,10 +17,36 @@ const aliasBodySchema = {
   additionalProperties: false,
 } as const
 
-/** La cuenta de quien pregunta: su apodo, su límite de hoy y sus claves de API. */
-export function buildAccountRoutes(accounts: Accounts, session: Session, limits: RouteLimits | false = false): FastifyPluginAsync {
+const pageSchema = {
+  type: 'object',
+  properties: {
+    limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+    offset: { type: 'integer', minimum: 0, default: 0 },
+  },
+} as const
+
+/** La cuenta de quien pregunta: su apodo, su límite de hoy, sus claves de API y borrarla. */
+export function buildAccountRoutes(
+  accounts: Accounts,
+  leaveGames: (user: User) => Promise<void>,
+  session: Session,
+  limits: RouteLimits | false = false,
+): FastifyPluginAsync {
   return async (app) => {
     app.get('/me', async (request) => accounts.profile(await session(request)))
+
+    /** Borra la cuenta al momento y sin vuelta atrás. */
+    app.delete('/me', { config: { rateLimit: limits ? limits.saveKey : (false as const) } }, async (request, reply) => {
+      const user = await session(request)
+      await accounts.remove(user, () => leaveGames(user))
+      return reply.code(204).send()
+    })
+
+    app.get<{ Querystring: { limit: number; offset: number } }>(
+      '/me/key-uses',
+      { schema: { querystring: pageSchema } },
+      async (request) => accounts.keyUses(await session(request), request.query),
+    )
 
     app.put<{ Body: { alias: string } }>(
       '/me/alias',

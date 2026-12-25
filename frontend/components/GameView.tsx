@@ -15,7 +15,7 @@ import ScoreSheet from "./ScoreSheet";
 import Strategies from "./Strategies";
 import { useAccount } from "@/lib/account";
 import type { GamePause, GameSnapshot, Side } from "@/lib/api";
-import { clockLabel, formatDate, formatTime, formatWhen, illegalMoves, MODE_LABEL, SIDE_LABEL, STATUS_LABEL } from "@/lib/labels";
+import { clockLabel, DELETED_LABEL, formatDate, formatTime, formatWhen, illegalMoves, MODE_LABEL, SIDE_LABEL, STATUS_LABEL } from "@/lib/labels";
 import { useGameLive, type LiveStatus } from "@/lib/live";
 import { describePosition } from "@/lib/position";
 import { readSeat, saveSeat, type Seat } from "@/lib/seatStorage";
@@ -206,7 +206,11 @@ export default function GameView({ gameId, readOnly }: { gameId: string; readOnl
   const watching = readOnly || Boolean(aiDuel) || (versusAI && !mine) || Boolean(duel && !seat);
   const you: Side | undefined = watching ? undefined : duel ? seat?.color : !versusAI ? undefined : game.whiteProviderId ? "black" : "white";
   const human = (side: Side) => (side === you ? "Tú" : versusAI ? "Jugador" : duel && you ? "Rival" : SIDE_LABEL[side]);
-  const nameFor = (side: Side, providerId: string | undefined) => (aiDuel ? aiDuel[side]?.alias ?? "Rival" : nameOf(providerId, human(side)));
+  const nameFor = (side: Side, providerId: string | undefined) => {
+    if (!aiDuel) return nameOf(providerId, human(side));
+    const player = aiDuel[side];
+    return player ? player.alias ?? DELETED_LABEL : "Rival";
+  };
   const names = { white: nameFor("white", game.whiteProviderId), black: nameFor("black", game.blackProviderId) };
   /** El lado de quien mira, aunque mueva su IA: va abajo. */
   const near = you ?? myAI?.color;

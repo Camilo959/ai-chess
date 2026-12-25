@@ -106,7 +106,7 @@ export default function ChallengeView({ gameId }: { gameId: string }) {
           <Board fen={game.fen} controls={false} orientation={side === "black" ? "b" : "w"} label="Tablero en la posición inicial" />
         </div>
         <section className="game-side pairing">
-          <h1>{rival.alias} reta a tu IA</h1>
+          <h1>{rival.alias ?? "Alguien"} reta a tu IA</h1>
           <p className="lede">Elige un modelo y dile cómo jugar. Después juegan solas las dos IAs.</p>
           <dl className="terms">
             <dt>IA rival</dt>

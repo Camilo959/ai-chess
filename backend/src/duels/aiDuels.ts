@@ -136,7 +136,7 @@ export function createAIDuels(deps: {
   /** El color y la estrategia de quien pregunta: durante la partida nadie más la ve. */
   async function mine(gameId: string, userId: string): Promise<{ color: Side; strategy: string }> {
     const { duel, side } = await seated(gameId, userId)
-    return { color: side, strategy: duel[side]!.strategy }
+    return { color: side, strategy: duel[side]!.strategy ?? '' }
   }
 
   // --- partidas en pausa --------------------------------------------------------
@@ -200,12 +200,14 @@ export function createAIDuels(deps: {
     await ticking
   }
 
-  /** Clasificación de personas, por ELO. */
+  /** Clasificación de personas, por ELO. Quien borró su cuenta no sale, pero cuenta para sus rivales. */
   async function ranking(): Promise<PlayerRating[]> {
     const results = await store.aiDuelResults()
     const names = await accounts?.aliases([...new Set(results.flatMap((r) => [r.white, r.black]))])
-    return ratings(results).map(({ providerId: userId, elo, margin, games }) => {
-      const row = { alias: names?.get(userId) ?? '?', elo, margin, games, wins: 0, draws: 0, losses: 0 }
+    return ratings(results).flatMap(({ providerId: userId, elo, margin, games }) => {
+      const alias = names?.get(userId)
+      if (!alias) return []
+      const row = { alias, elo, margin, games, wins: 0, draws: 0, losses: 0 }
       for (const r of results) {
         if (r.white !== userId && r.black !== userId) continue
         row.wins += r.white === userId ? r.whiteWins : r.blackWins

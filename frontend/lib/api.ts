@@ -132,7 +132,8 @@ export interface DuelState {
 
 /** Lo que se ve de cada persona en una partida entre sus IAs. */
 export interface AIDuelPlayer {
-  alias: string;
+  /** Ausente si borró su cuenta. */
+  alias?: string;
   providerId: string;
   /** Solo al terminar. */
   strategy?: string;
@@ -196,8 +197,8 @@ export interface GameSummary {
   blackProviderId?: string;
   aiMode?: AIMode;
   outcome?: GameOutcome;
-  /** Apodos de quienes la juegan con su IA. */
-  players?: Record<Side, string>;
+  /** Apodos de quienes la juegan con su IA. Falta el de quien borró su cuenta. */
+  players?: Partial<Record<Side, string>>;
 }
 
 export interface ProviderStats {
@@ -336,6 +337,15 @@ export interface Profile {
   canSaveKeys: boolean;
 }
 
+/** Una partida en la que se usaron claves propias. */
+export interface KeyUse {
+  gameId: string;
+  /** Última petición. */
+  at: string;
+  providerIds: string[];
+  requests: number;
+}
+
 /** Error de la API: usa el `message` del backend cuando viene en la respuesta. */
 export class ApiError extends Error {
   readonly status: number;
@@ -458,6 +468,16 @@ export async function saveKey(service: string, key: string): Promise<Profile> {
 
 export function deleteKey(service: string): Promise<Profile> {
   return signed<Profile>(`/me/keys/${encodeURIComponent(service)}`, { method: "DELETE" });
+}
+
+/** Partidas de los últimos 90 días en las que se usaron las claves propias, las últimas primero. */
+export function getKeyUses(limit: number, offset: number): Promise<{ uses: KeyUse[]; total: number }> {
+  return signed(`/me/key-uses?limit=${limit}&offset=${offset}`);
+}
+
+/** Borra la cuenta y sus datos, sin vuelta atrás. */
+export function deleteAccount(): Promise<void> {
+  return signed("/me", { method: "DELETE" });
 }
 
 /** Cambia el nombre público de la cuenta. */

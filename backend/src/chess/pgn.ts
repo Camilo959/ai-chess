@@ -39,8 +39,8 @@ function evalTag(e: PositionEval | undefined): string {
 export function exportPgn(record: GameRecord, nameOf: (providerId: string | undefined) => string): string {
   /** "Ana (Gemini)" si la IA juega por una persona. */
   const player = (side: Side, providerId: string | undefined) => {
-    const alias = record.aiDuel?.[side]?.alias
-    return alias ? `${alias} (${nameOf(providerId)})` : nameOf(providerId)
+    const seat = record.aiDuel?.[side]
+    return seat ? `${seat.alias ?? 'Cuenta borrada'} (${nameOf(providerId)})` : nameOf(providerId)
   }
   const notes = new Map(record.moveReasonings?.map((note) => [note.ply, note]))
 

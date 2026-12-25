@@ -26,6 +26,9 @@ export const MODE_HELP: Record<AIMode, string> = {
   unguided: "Solo ve la posición. Si propone tres jugadas imposibles seguidas, pierde.",
 };
 
+/** En lugar del apodo de quien ya no tiene cuenta. */
+export const DELETED_LABEL = "Cuenta borrada";
+
 export const SIDE_LABEL: Record<Side, string> = { white: "Blancas", black: "Negras" };
 
 export const CLOCK_LABEL: Record<ClockId, string> = {

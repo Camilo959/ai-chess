@@ -140,7 +140,8 @@ a browser check pass, and every product decision is written down with its reason
 | 15 | Name, icon and this README |
 | 16 | Person vs person, by invitation link |
 | 17 | Your AI against someone else's, with your own strategy |
-| Next | Getting ready to publish: privacy, terms and account deletion |
+| 18 | Privacy and terms pages, a log of how your keys are used, and account deletion |
+| Next | Consent, reports and licence, before opening to the public |
 
 More detail, in Spanish: [plan](docs/plan.md), [decisions](docs/decisiones.md),
 [working rules](docs/reglas.md), [design](docs/diseno.md), [AI quotas](docs/cuotas.md),
@@ -286,7 +287,8 @@ anotada con su motivo.
 | 15 | Nombre, icono y este README |
 | 16 | Persona contra persona, con un enlace de invitación |
 | 17 | Tu IA contra la de otra persona, con tu estrategia |
-| Siguiente | Preparar la publicación: privacidad, condiciones y borrado de cuenta |
+| 18 | Privacidad y condiciones, lista de uso de las claves y borrado de cuenta |
+| Siguiente | Aceptación, denuncias y licencia, antes de abrir al público |
 
 Para profundizar: [plan](docs/plan.md), [decisiones](docs/decisiones.md),
 [reglas de trabajo](docs/reglas.md), [diseño](docs/diseno.md),

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { GameSummary, Side } from "@/lib/api";
-import { formatDate, resultLabel } from "@/lib/labels";
+import { DELETED_LABEL, formatDate, resultLabel } from "@/lib/labels";
 
 /** Lista de partidas. La usan la portada y el historial. */
 export default function GamesTable({
@@ -11,7 +11,7 @@ export default function GamesTable({
   nameOf: (id: string | undefined, human?: string) => string;
 }) {
   /** "Ana (Gemini)" si la IA juega por una persona. */
-  const player = (g: GameSummary, side: Side, id: string | undefined) => (g.players ? `${g.players[side]} (${nameOf(id)})` : nameOf(id));
+  const player = (g: GameSummary, side: Side, id: string | undefined) => (g.players ? `${g.players[side] ?? DELETED_LABEL} (${nameOf(id)})` : nameOf(id));
 
   return (
     <div className="table-scroll">

@@ -32,6 +32,9 @@ import { humanSide } from './gameService.js'
  * - list(options): historial paginado con filtros, sin las invitaciones que nadie aceptó.
  * - stats(): agregados para la página de estadísticas.
  * - aiDuelResults(): resultados entre las IAs de dos personas, por id de usuario.
+ * - openGamesOf(userId): las que tiene sin terminar, también sus invitaciones.
+ * - forgetUser(userId, ghost): quita a una persona de todas sus partidas. En las de su IA
+ *   contra la de otra queda `ghost` en su lugar, para que el rival conserve el resultado.
  * - *Tournament(s)(): torneos; listTournaments() da los 50 más recientes primero.
  *
  * Implementaciones: InMemoryGameStore (tests/dev sin DATABASE_URL) y
@@ -45,6 +48,8 @@ export interface GameStore {
   list(options?: ListGamesOptions): Promise<ListGamesResult>
   stats(options?: StatsOptions): Promise<GameStats>
   aiDuelResults(): Promise<HeadToHeadStats[]>
+  openGamesOf(userId: string): Promise<string[]>
+  forgetUser(userId: string, ghost: string): Promise<void>
   saveTournament(tournament: Tournament): Promise<void>
   getTournament(id: string): Promise<Tournament | undefined>
   listTournaments(): Promise<Tournament[]>
@@ -142,6 +147,25 @@ export class InMemoryGameStore implements GameStore {
 
   async aiDuelResults(): Promise<HeadToHeadStats[]> {
     return headToHead([...this.games.values()], (g) => [g.aiDuel?.white?.userId, g.aiDuel?.black?.userId])
+  }
+
+  async openGamesOf(userId: string): Promise<string[]> {
+    return [...this.games.values()]
+      .filter((g) => !g.finishedAt)
+      .filter((g) => [g.ownerId, g.duel?.white?.userId, g.duel?.black?.userId, g.aiDuel?.white?.userId, g.aiDuel?.black?.userId].includes(userId))
+      .map((g) => g.id)
+  }
+
+  async forgetUser(userId: string, ghost: string): Promise<void> {
+    for (const g of this.games.values()) {
+      if (g.ownerId === userId) g.ownerId = undefined
+      for (const side of ['white', 'black'] as const) {
+        const seat = g.duel?.[side]
+        if (seat?.userId === userId) seat.userId = undefined
+        const ai = g.aiDuel?.[side]
+        if (ai?.userId === userId) g.aiDuel![side] = { userId: ghost, providerId: ai.providerId, serverQuota: ai.serverQuota }
+      }
+    }
   }
 }
 
